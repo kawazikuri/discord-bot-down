@@ -9,12 +9,20 @@ local CFG = {
 	HOLDER_JOB_ID = "", -- Tuy chon: dan JobId cua Holder neu muon Alt tu nhay tu map chinh (1537690962)
 	AUTO_RETURN_MAIN = false, -- true = trade xong quay ve 1537690962 | false = dung / goi zp.done()
 	SHOW_HUD = true, -- Hien hop trang thai goc duoi trai man hinh
+	INCLUDE_BORDERLINE_1 = false, -- true = gom them 7 mon BSSM 0.75-0.95 (Ticket Voucher, Tornado, Wavy Gold, ...)
+	PORTAL_TWEEN_SPEED = 65, -- Toc do tween den CFrame A (studs/s)
+	PORTAL_AB_SPEED = 35, -- Toc do di thang theo vector AB giu nguyen huong khong dung (studs/s)
+	PORTAL_AB_MAX_TIME = 30, -- Gioi han an toan (giay) neu chua teleport thi thu lai tu A (dat 0 = khong bao gio dung)
 }
 
 local MAIN_PLACE, HUB_PLACE = 1537690962, 15579077077
+local HUB_PORTAL_A = CFrame.new(182.67, 44.86, 487.65)
+local HUB_PORTAL_B = CFrame.new(215.25, 44.86, 510.05)
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local TeleportService = game:GetService("TeleportService")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 local GuiService = game:GetService("GuiService")
 local VIM = nil; pcall(function() VIM = game:GetService("VirtualInputManager") end)
@@ -29,28 +37,52 @@ if type(env.BSS_RAW_TRADE) == "table" and type(env.BSS_RAW_TRADE.stop) == "funct
 	pcall(env.BSS_RAW_TRADE.stop)
 end
 
--- Bang gia BSSM >= 1.0 (57 item gom 12 Star Sign + Cub/Hive Skin/Voucher/Sticker dat chuan)
+-- Bang gia BSSM (2026-12-08 + bssmvalues.com + alias Cub/Hive Skin/Voucher): 57 nhom >= 1.0 + BBM + 7 borderline
 local VALUABLE_BSSM = {
-	["abstractcolorpainting"] = 3.75, ["aquariusstarsign"] = 1, ["ariesstarsign"] = 1, ["auryn"] = 1.25,
-	["bearbeeoffer"] = 2.25, ["bearbeevoucher"] = 9.25, ["beecub"] = 220, ["beecubskin"] = 220,
-	["beegathervoucher"] = 6.125, ["browncub"] = 17, ["browncubskin"] = 17, ["cancerstarsign"] = 1,
-	["capricornstarsign"] = 1, ["convertspeedvoucher"] = 3.875, ["cubbuddyvoucher"] = 7.125,
-	["cyanhiltedsword"] = 4.25, ["doodlecub"] = 18, ["doodlecubskin"] = 18, ["doodlehiveskin"] = 8.5,
-	["eviction"] = 1.75, ["geministarsign"] = 1, ["gingerbreadcub"] = 32, ["gingerbreadcubskin"] = 32,
-	["gloomycub"] = 56, ["gloomycubskin"] = 56, ["gloweringgummybear"] = 12.5,
-	["icycrownedhiveskin"] = 36.5, ["ioniccolumnbase"] = 21, ["ioniccolumnmiddle"] = 5.5,
-	["ioniccolumntop"] = 21, ["leftgoldswirlfleuron"] = 1.75, ["leftmythicgemfleuron"] = 1.75,
-	["leftshiningdiamondfleuron"] = 1.75, ["leostarsign"] = 1, ["librastarsign"] = 1, ["nessie"] = 37.5,
-	["noobcub"] = 40, ["noobcubskin"] = 40, ["offlinevoucher"] = 25.5, ["pepperpatchstamp"] = 2.75,
-	["peppermintcub"] = 110, ["peppermintcubskin"] = 110, ["petalcub"] = 28, ["petalcubskin"] = 28,
-	["pinetreeforeststamp"] = 2.75, ["piscesstarsign"] = 1, ["rightgoldswirlfleuron"] = 1.75,
-	["rightmythicgemfleuron"] = 1.75, ["rightshiningdiamondfleuron"] = 1.75, ["robocub"] = 7.75,
-	["robocubskin"] = 7.75, ["roundbasicbee"] = 5.75, ["royalsymbol"] = 9.5,
-	["sagittariusstarsign"] = 1, ["scorpiostarsign"] = 1, ["sittingmotherbear"] = 1.75,
-	["snowcub"] = 120, ["snowcubskin"] = 120, ["starcub"] = 8.75, ["starcubskin"] = 8.75,
-	["stickcub"] = 11.5, ["stickcubskin"] = 11.5, ["strandedsunbear"] = 14.5,
-	["tabbyfrombehind"] = 1.75, ["taurusstarsign"] = 1, ["virgostarsign"] = 1, ["wallcrack"] = 2.5,
-	["wavycyanhiveskin"] = 1.75, ["wavypurplehiveskin"] = 21,
+	-- 12 Star Signs (1.0)
+	["aquariusstarsign"] = 1, ["ariesstarsign"] = 1, ["cancerstarsign"] = 1, ["capricornstarsign"] = 1,
+	["geministarsign"] = 1, ["leostarsign"] = 1, ["librastarsign"] = 1, ["piscesstarsign"] = 1,
+	["sagittariusstarsign"] = 1, ["scorpiostarsign"] = 1, ["taurusstarsign"] = 1, ["virgostarsign"] = 1,
+	-- Cub Skins (220 -> 7.75, gom ca ten goc lan duoi Skin)
+	["beecub"] = 220, ["beecubskin"] = 220,
+	["snowcub"] = 120, ["snowcubskin"] = 120,
+	["peppermintcub"] = 110, ["peppermintcubskin"] = 110, ["peppermintrobocub"] = 110, ["peppermintrobocubskin"] = 110,
+	["gloomycub"] = 56, ["gloomycubskin"] = 56,
+	["noobcub"] = 40, ["noobcubskin"] = 40,
+	["gingerbreadcub"] = 32, ["gingerbreadcubskin"] = 32,
+	["petalcub"] = 28, ["petalcubskin"] = 28,
+	["doodlecub"] = 18, ["doodlecubskin"] = 18,
+	["browncub"] = 17, ["browncubskin"] = 17,
+	["stickcub"] = 11.5, ["stickcubskin"] = 11.5,
+	["starcub"] = 8.75, ["starcubskin"] = 8.75,
+	["robocub"] = 7.75, ["robocubskin"] = 7.75,
+	-- Hive Skins >= 1.0
+	["icycrownedhiveskin"] = 36.5, ["icycrownedhive"] = 36.5,
+	["wavypurplehiveskin"] = 21, ["wavypurplehive"] = 21,
+	["doodlehiveskin"] = 8.5, ["doodlehive"] = 8.5, ["wavydoodlehiveskin"] = 8.5, ["wavydoodlehive"] = 8.5,
+	["wavycyanhiveskin"] = 1.75, ["wavycyanhive"] = 1.75,
+	-- Vouchers >= 1.0 (gom alias 2x / x2)
+	["offlinevoucher"] = 25.5, ["offline"] = 25.5,
+	["bearbeevoucher"] = 9.25,
+	["cubbuddyvoucher"] = 7.125, ["cubvoucher"] = 7.125,
+	["beegathervoucher"] = 6.125, ["2xbeegathervoucher"] = 6.125, ["x2beegathervoucher"] = 6.125, ["2xbeegather"] = 6.125,
+	["convertspeedvoucher"] = 3.875, ["2xconvertspeedvoucher"] = 3.875, ["x2convertspeedvoucher"] = 3.875, ["2xconvertspeed"] = 3.875, ["2xconvert"] = 3.875,
+	-- Stamps, Columns, Nessie & Rare Stickers >= 1.0
+	["nessie"] = 37.5,
+	["ioniccolumnbase"] = 21, ["ioniccolumntop"] = 21, ["ioniccolumnmiddle"] = 5.5,
+	["strandedsunbear"] = 14.5, ["gloweringgummybear"] = 12.5, ["royalsymbol"] = 9.5,
+	["roundbasicbee"] = 5.75, ["cyanhiltedsword"] = 4.25, ["abstractcolorpainting"] = 3.75,
+	["pepperpatchstamp"] = 2.75, ["pinetreeforeststamp"] = 2.75, ["wallcrack"] = 2.5, ["bearbeeoffer"] = 2.25,
+	["eviction"] = 1.75, ["sittingmotherbear"] = 1.75, ["tabbyfrombehind"] = 1.75,
+	["leftgoldswirlfleuron"] = 1.75, ["leftmythicgemfleuron"] = 1.75, ["leftshiningdiamondfleuron"] = 1.75,
+	["rightgoldswirlfleuron"] = 1.75, ["rightmythicgemfleuron"] = 1.75, ["rightshiningdiamondfleuron"] = 1.75,
+	["auryn"] = 1.25,
+	["bbmfrombelow"] = 1, -- Sticker Beesmas hiem (tradable, TBD tren BSSM)
+	-- 7 muc borderline hi == 1.0 (chua tinh vao >= 1.0 tru khi bat INCLUDE_BORDERLINE_1)
+	["ticketvoucher"] = 0.95,
+	["flyingfestivebee"] = 0.875, ["partyrobobear"] = 0.875, ["prismaticmushroom"] = 0.875, ["tornado"] = 0.875,
+	["wavygoldhiveskin"] = 0.875, ["wavygoldhive"] = 0.875, ["wavyyellowhiveskin"] = 0.875, ["wavyyellowhive"] = 0.875,
+	["pearlgirl"] = 0.75,
 }
 
 local function norm(s)
@@ -68,8 +100,9 @@ end
 local function isTargetSticker(name)
 	local val = getItemValue(name)
 	if val and val >= CFG.MIN_VALUE then return true, val end
+	if CFG.INCLUDE_BORDERLINE_1 and val and val >= 0.75 then return true, val end
 	if CFG.MIN_VALUE < 1.0 and type(name) == "string" and #name > 0 then
-		return true, 0.01
+		return true, val or 0.01
 	end
 	return false, val or 0
 end
@@ -107,7 +140,8 @@ end
 local st = {
 	alive = true, role = (P.Name:lower() == CFG.HOLDER_USERNAME:lower()) and "HOLDER" or "ALT",
 	phase = "INIT", msg = "Starting...", err = nil, transferred = 0, sessionOffered = 0,
-	initialCount = nil, done = false, sess = nil, pending = nil, offered = {},
+	initialCount = nil, done = false, sess = nil, pending = nil, offered = {}, completedUids = {},
+	activeTween = nil, activeForce = nil, savedRotate = nil,
 	reqMode = 1, confirmedReqMode = nil, confirmMode = 1, lastConfirmMode = 1, confirmedConfirmMode = nil,
 	addMode = 1, confirmedMode = nil, accMode = 1, lastAccMode = 1, confirmedAccMode = nil, lastAccInfo = "", accUiTried = 0, conns = {},
 	tTp = 0, tReq = 0, tHeard = 0, tClaim = 0, tAdd = 0, tAcc = 0, tDeny = 0, tDiag = 0,
@@ -128,8 +162,21 @@ local function setStatus(phase, msg)
 	if type(zpTbl) == "table" and type(zpTbl.status) == "function" then pcall(zpTbl.status, phase .. ": " .. st.msg) end
 	updateHud()
 end
+local function cleanupPortalMotion()
+	if st.activeTween then pcall(function() st.activeTween:Cancel() end); st.activeTween = nil end
+	if st.activeForce then pcall(function() st.activeForce:Destroy() end); st.activeForce = nil end
+	if st.savedRotate then
+		local rot = st.savedRotate; st.savedRotate = nil
+		pcall(function() if rot.h and rot.h.Parent then rot.h.AutoRotate = rot.orig end end)
+	end
+	pcall(function()
+		local ch = P.Character; local r = ch and ch:FindFirstChild("HumanoidRootPart")
+		if r then r.AssemblyLinearVelocity = Vector3.zero end
+	end)
+end
 local function stopAll()
 	st.alive = false
+	cleanupPortalMotion()
 	for _, c in ipairs(st.conns) do pcall(function() c:Disconnect() end) end
 	st.conns = {}; setStatus("STOPPED", "Da dung AutoTrade")
 	if hud and hud.gui then pcall(function() hud.gui:Destroy() end); hud = nil end
@@ -646,30 +693,114 @@ local function senderAllowed(pl)
 	return false
 end
 
+local function refreshNativeCache()
+	for _, entry in ipairs(loadedPairs) do
+		local c = entry.cache
+		if type(c) == "table" and type(c.Update) == "function" then
+			local ok = callWithId(nil, c.Update, nil)
+			if not ok then ok = callWithId(5, c.Update, nil) end
+			if not ok then callWithId(nil, c.Update, c) end
+		end
+	end
+end
+local function filterCompleted(list)
+	local out = {}
+	for _, it in ipairs(list or {}) do if not st.completedUids[it.uid] then table.insert(out, it) end end
+	return out
+end
+local function tweenToCFrame(root, hum, targetCF, speed, keepMotion)
+	cleanupPortalMotion()
+	st.savedRotate = { h = hum, orig = hum.AutoRotate }
+	hum.AutoRotate = false; hum.Sit = false
+	local bv = Instance.new("BodyVelocity")
+	bv.Name = "BSSHubPortalFlight"
+	bv.MaxForce = Vector3.new(1e7, 1e7, 1e7)
+	bv.Velocity = Vector3.zero
+	bv.Parent = root
+	st.activeForce = bv
+	local dist = (targetCF.Position - root.Position).Magnitude
+	local dur = math.max(0.15, dist / math.max(5, speed))
+	local tw = TweenService:Create(root, TweenInfo.new(dur, Enum.EasingStyle.Linear), { CFrame = targetCF })
+	st.activeTween = tw
+	tw:Play()
+	while st.alive and game.PlaceId == MAIN_PLACE and hum.Parent and hum.Health > 0 and root.Parent and tw.PlaybackState == Enum.PlaybackState.Playing do
+		task.wait(0.05)
+	end
+	if st.activeTween == tw then pcall(function() tw:Cancel() end); st.activeTween = nil end
+	local ok = st.alive and game.PlaceId == MAIN_PLACE and hum.Parent ~= nil and hum.Health > 0 and root.Parent ~= nil
+	if not ok or not keepMotion then cleanupPortalMotion() end
+	return ok, bv
+end
+local function enterHubViaPortal()
+	local ch = P.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	local root = ch and ch:FindFirstChild("HumanoidRootPart")
+	if not hum or hum.Health <= 0 or not root then
+		setStatus("WAIT_CHAR", "Cho nhan vat vao map chinh...")
+		return false
+	end
+	local vecAB = HUB_PORTAL_B.Position - HUB_PORTAL_A.Position
+	local unitAB = (vecAB.Magnitude > 0.01) and vecAB.Unit or Vector3.new(0, 0, 1)
+	local cfA = CFrame.lookAt(HUB_PORTAL_A.Position, HUB_PORTAL_B.Position)
+	local rotAB = cfA - cfA.Position
+	st.tTp = os.clock()
+	setStatus("PORTAL_TO_A", "Dang tween den CFrame A...")
+	print(string.format("[BSS_AutoTrade_RAW] Portal A=%s -> AB unit=%s", tostring(HUB_PORTAL_A.Position), tostring(unitAB)))
+	local okA, bv = tweenToCFrame(root, hum, cfA, CFG.PORTAL_TWEEN_SPEED, true)
+	if okA then
+		local speed = math.max(5, CFG.PORTAL_AB_SPEED)
+		local pos = HUB_PORTAL_A.Position
+		local traveled, t0, lastHud = 0, os.clock(), 0
+		setStatus("PORTAL_AB_STRAIGHT", "Di thang vector AB khong dung...")
+		while st.alive and game.PlaceId == MAIN_PLACE and hum.Parent and hum.Health > 0 and root.Parent do
+			local dt = RunService.Heartbeat:Wait()
+			if not st.alive or game.PlaceId ~= MAIN_PLACE or not hum.Parent or hum.Health <= 0 or not root.Parent then break end
+			dt = math.clamp(dt, 0.001, 0.1)
+			pos = pos + unitAB * (speed * dt)
+			traveled = traveled + speed * dt
+			if bv and bv.Parent then bv.Velocity = unitAB * speed end
+			root.CFrame = CFrame.new(pos) * rotAB
+			local now = os.clock()
+			if (now - lastHud) >= 0.5 then
+				lastHud = now
+				setStatus("PORTAL_AB_STRAIGHT", string.format("Di thang vector AB (%.0f studs)...", traveled))
+			end
+			if CFG.PORTAL_AB_MAX_TIME > 0 and (now - t0) >= CFG.PORTAL_AB_MAX_TIME then break end
+		end
+	end
+	cleanupPortalMotion()
+	st.tTp = os.clock()
+	return true
+end
 local function tickMain()
 	if st.role == "HOLDER" then
-		if (os.clock() - st.tTp) >= 16 and not st.tpBlocked then
-			st.tTp = os.clock(); setStatus("HOLDER_TP_HUB", "Dang chuyen Holder sang Trade Hub...")
-			pcall(function() TeleportService:Teleport(HUB_PLACE, P) end)
-		elseif st.tpBlocked then
-			setStatus("HOLDER_GO_HUB", "Teleport bi chan -> Hay di qua cong Hive Hub vao 15579077077")
+		if (os.clock() - st.tTp) >= 12 then
+			enterHubViaPortal()
+		else
+			setStatus("HOLDER_PORTAL_WAIT", "Cho vao Trade Hub qua cong A->B...")
 		end
-		return 3
+		return 2
 	end
 	local stats = readStats(false); if not stats then setStatus("WAIT_STATS", "Cho RetrievePlayerStats..."); return 2 end
 	if CFG.REQUIRE_TRADE_UNLOCKED then
 		local ok, why = isTradeUnlocked(stats); if not ok then setStatus("WAIT_UNLOCK", why); return 3 end
 	end
 	local snap = readStickerSnapshot(false)
-	local book, inbox = snap.book, snap.inbox
+	local book, inbox = filterCompleted(snap.book), filterCompleted(snap.inbox)
 	if (#book + #inbox) == 0 then setStatus("NO_TARGETS", "Khong co sticker >= " .. CFG.MIN_VALUE); return 4 end
-	if #CFG.HOLDER_JOB_ID > 0 and (os.clock() - st.tTp) >= 16 then
+	if #CFG.HOLDER_JOB_ID > 0 and not st.tpBlocked and (os.clock() - st.tTp) >= 16 then
 		st.tTp = os.clock(); setStatus("ALT_TP_HUB", "Dang hop sang JobId Holder...")
 		pcall(function() TeleportService:TeleportToPlaceInstance(HUB_PLACE, CFG.HOLDER_JOB_ID, P) end)
+	elseif #CFG.HOLDER_JOB_ID == 0 or st.tpBlocked then
+		if (os.clock() - st.tTp) >= 12 then
+			enterHubViaPortal()
+		else
+			setStatus("ALT_PORTAL_WAIT", "Co " .. (#book + #inbox) .. " mon -> Cho qua cong A->B vao Hub...")
+		end
 	else
-		setStatus("WAIT_JOIN_HUB", "Co " .. (#book + #inbox) .. " mon -> Hay join theo Holder vao Trade Hub")
+		setStatus("WAIT_JOIN_HUB", "Co " .. (#book + #inbox) .. " mon -> Cho vao Trade Hub...")
 	end
-	return 3
+	return 2
 end
 
 local function sendAddItem(m, sid, item, slot)
@@ -763,6 +894,19 @@ local function tickHolder()
 	end
 	setStatus("HOLDER_WAIT", "Holder " .. P.Name .. " dang cho Alt trong Hub"); return 0.6
 end
+local function finishDone()
+	st.done = true
+	setStatus("DONE", string.format("Da trade het %d mon >= %s -> Ngung gui trade", st.transferred, tostring(CFG.MIN_VALUE)))
+	print("[BSS_AutoTrade_RAW] " .. st.msg)
+	pcall(function() StarterGui:SetCore("SendNotification", { Title = "BSS AutoTrade DONE", Text = st.msg, Duration = 10 }) end)
+	if CFG.AUTO_RETURN_MAIN then
+		pcall(function() TeleportService:Teleport(MAIN_PLACE, P) end)
+	else
+		local zpTbl = rawget(_G, "zp") or rawget(env, "zp")
+		if type(zpTbl) == "table" and type(zpTbl.done) == "function" then pcall(zpTbl.done, nil, st.msg) end
+	end
+	return 2
+end
 local function tickAlt()
 	if st.done then return 2 end
 	local holder = nil
@@ -775,20 +919,16 @@ local function tickAlt()
 	if s and s.State == "Completed" then
 		local pUid = (tostring(s.Host) == myUid) and tostring(s.Player2) or tostring(s.Host)
 		if pUid ~= hUid then st.sess = nil; st.offered = {}; st.sessionOffered = 0; return 0.5 end
-		st.transferred = st.transferred + st.sessionOffered; st.sessionOffered = 0; setStatus("VERIFY", "Kiem tra lai tui do sau giao dich..."); task.wait(1.5)
+		for uid, flag in pairs(st.offered) do if flag then st.completedUids[uid] = true end end
+		st.transferred = st.transferred + st.sessionOffered; st.sessionOffered = 0
+		st.sess = nil; st.offered = {}; st.loggedAcceptUI = false; st.accUiTried = 0
+		setStatus("VERIFY", "Kiem tra lai tui do sau giao dich..."); refreshNativeCache(); task.wait(2.2)
 		local snap2 = readStickerSnapshot(true)
-		if (#snap2.book + #snap2.inbox) == 0 or (CFG.MAX_ITEMS > 0 and st.transferred >= CFG.MAX_ITEMS) then
-			st.done = true; setStatus("DONE", "Da trade xong " .. st.transferred .. " mon sang " .. holder.Name)
-			pcall(function() StarterGui:SetCore("SendNotification", { Title = "BSS AutoTrade DONE", Text = st.msg, Duration = 10 }) end)
-			if CFG.AUTO_RETURN_MAIN then pcall(function() TeleportService:Teleport(MAIN_PLACE, P) end) else
-				local zpTbl = rawget(_G, "zp") or rawget(env, "zp")
-				if type(zpTbl) == "table" and type(zpTbl.done) == "function" then pcall(zpTbl.done, nil, st.msg) end
-			end
-			return 2
-		end
-		st.sess = nil; st.offered = {}; st.loggedAcceptUI = false; st.accUiTried = 0; return 0.8
+		local remB, remI = filterCompleted(snap2.book), filterCompleted(snap2.inbox)
+		if (#remB + #remI) == 0 or (CFG.MAX_ITEMS > 0 and st.transferred >= CFG.MAX_ITEMS) then return finishDone() end
+		return 0.8
 	elseif s and s.State == "Cancelled" then st.sess = nil; st.offered = {}; st.sessionOffered = 0; st.loggedAcceptUI = false; st.accUiTried = 0 end
-	local snap = readStickerSnapshot(false); local book, inbox = snap.book, snap.inbox
+	local snap = readStickerSnapshot(false); local book, inbox = filterCompleted(snap.book), filterCompleted(snap.inbox)
 	if snap.stats ~= nil and st.initialCount == nil then st.initialCount = #book + #inbox end
 	if #inbox > 0 and (not s or s.State ~= "Ongoing") and (os.clock() - st.tClaim) >= 4 then
 		st.tClaim = os.clock(); setStatus("CLAIM_INBOX", "Nhan " .. inbox[1].name .. " tu Inbox")
@@ -839,6 +979,7 @@ local function tickAlt()
 		return 0.35
 	end
 	if #book == 0 and #inbox == 0 then
+		if st.transferred > 0 then return finishDone() end
 		if (snap.rawBook + snap.rawInbox) > 0 and snap.resolved == 0 then
 			local info = string.format("src=%s rawB=%d res=0 | %s", tostring(snap.source), snap.rawBook, tostring(snap.sampleDiag or "no sample"))
 			setStatus("SCAN_UNRESOLVED", info); if (os.clock() - st.tDiag) >= 10 then st.tDiag = os.clock(); print("[BSS_AutoTrade_RAW] DIAG " .. info) end
