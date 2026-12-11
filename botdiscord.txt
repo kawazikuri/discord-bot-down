@@ -106,10 +106,10 @@ local st = {
 	alive = true, role = (P.Name:lower() == CFG.HOLDER_USERNAME:lower()) and "HOLDER" or "ALT",
 	phase = "INIT", msg = "Starting...", err = nil, transferred = 0, sessionOffered = 0,
 	initialCount = nil, done = false, sess = nil, pending = nil, offered = {},
-	reqMode = 1, confirmedReqMode = nil, confirmMode = 1, confirmedConfirmMode = nil,
-	addMode = 1, confirmedMode = nil, accMode = 1, confirmedAccMode = nil, conns = {},
+	reqMode = 1, confirmedReqMode = nil, confirmMode = 1, lastConfirmMode = 1, confirmedConfirmMode = nil,
+	addMode = 1, confirmedMode = nil, accMode = 1, lastAccMode = 1, confirmedAccMode = nil, conns = {},
 	tTp = 0, tReq = 0, tHeard = 0, tClaim = 0, tAdd = 0, tAcc = 0, tDeny = 0, tDiag = 0,
-	tpBlocked = false, lastSessKey = "",
+	tpBlocked = false, loggedFileSample = false, lastSessKey = "",
 }
 
 local hud = nil
@@ -396,18 +396,20 @@ local function readStickerSnapshot(forceRpc)
 			end
 		end
 	end
-	local rpc = fetchRpcStats(forceRpc or not best or best.resolved == 0)
-	if type(rpc) == "table" then
-		local triedStack = false
-		for _, entry in ipairs(loadedPairs) do
-			if type(entry.stack) == "table" then
-				triedStack = true
-				local cand = inspectCandidate("rpc_" .. entry.name, rpc, rpc.Stickers, entry.stack, true)
-				if betterSnap(cand, best) then best = cand end
+	if forceRpc or not best or best.resolved == 0 or best.stats == nil then
+		local rpc = fetchRpcStats(true)
+		if type(rpc) == "table" then
+			local triedStack = false
+			for _, entry in ipairs(loadedPairs) do
+				if type(entry.stack) == "table" then
+					triedStack = true
+					local cand = inspectCandidate("rpc_" .. entry.name, rpc, rpc.Stickers, entry.stack, true)
+					if betterSnap(cand, best) then best = cand end
+				end
 			end
-		end
-		if not triedStack then
-			local cand = inspectCandidate("rpc", rpc, rpc.Stickers, nil, true); if betterSnap(cand, best) then best = cand end
+			if not triedStack then
+				local cand = inspectCandidate("rpc", rpc, rpc.Stickers, nil, true); if betterSnap(cand, best) then best = cand end
+			end
 		end
 	end
 	return best or { source = "none", stats = nil, book = {}, inbox = {}, rawBook = 0, rawInbox = 0, resolved = 0, nativeResolved = 0 }
@@ -474,8 +476,6 @@ if game.PlaceId == HUB_PLACE then
 			for i = 1, args.n do table.insert(parts, tostring(args[i])) end
 			local reason = #parts > 0 and table.concat(parts, " | ") or "DENIED"
 			st.tDeny = os.clock(); st.err = "DENIED:" .. reason; print("[BSS_AutoTrade_RAW] IN TradeServerDeniedCall: " .. reason)
-			if st.sess and st.sess.State == "Ongoing" then if not st.confirmedMode then st.addMode = (st.addMode % 4) + 1 end
-			elseif not st.confirmedReqMode then st.reqMode = (st.reqMode % 3) + 1 end
 		end))
 	end
 	local rRes = ev("TradeRequestRescinded")
@@ -557,8 +557,22 @@ local function tickMain()
 	return 3
 end
 
+local function sendAddItem(m, sid, item, slot)
+	if m == 1 then return fireRem("TradePlayerAddItem", { Category = "Sticker", File = item.file })
+	elseif m == 2 then return fireRem("TradePlayerAddItem", "Sticker", item.file)
+	elseif m == 3 then return fireRem("TradePlayerAddItem", sid, { Category = "Sticker", File = item.file })
+	elseif m == 4 then return fireRem("TradePlayerAddItem", sid, "Sticker", item.file)
+	elseif m == 5 then return fireRem("TradePlayerAddItem", "Sticker", item.key)
+	elseif m == 6 then return fireRem("TradePlayerAddItem", sid, "Sticker", item.key)
+	elseif m == 7 then return fireRem("TradePlayerAddItem", { Category = "Sticker", Index = item.key })
+	elseif m == 8 then return fireRem("TradePlayerAddItem", "Sticker", item.file, slot)
+	elseif m == 9 then return fireRem("TradePlayerAddItem", sid, "Sticker", item.file, slot)
+	elseif m == 10 then return fireRem("TradePlayerAddItem", item.file)
+	else return fireRem("TradePlayerAddItem", sid, item.file) end
+end
 local function sendAccept(sessionId)
 	local m = st.confirmedAccMode or st.accMode
+	st.lastAccMode = m
 	print("[BSS_AutoTrade_RAW] OUT TradePlayerAccept mode=" .. tostring(m) .. " sid=" .. tostring(sessionId))
 	if m == 1 then fireRem("TradePlayerAccept") elseif m == 2 then fireRem("TradePlayerAccept", sessionId) else fireRem("TradePlayerAccept", true) end
 	if not st.confirmedAccMode then st.accMode = (st.accMode % 3) + 1 end
@@ -569,12 +583,12 @@ end
 local function tickHolder()
 	local s = st.sess
 	if s and s.State == "Ongoing" then
-		if st.pending and not st.confirmedConfirmMode then st.confirmedConfirmMode = st.confirmMode end
+		if st.pending and not st.confirmedConfirmMode then st.confirmedConfirmMode = st.lastConfirmMode end
 		st.pending = nil; setStatus("HOLDER_TRADE", "Dang giao dich session #" .. tostring(s.SessionID))
 		local pUidNum = (tostring(s.Host) == myUid) and s.Player2 or s.Host
 		local pUid = tostring(pUidNum)
 		local pOffers, pAcc, myAcc = getByUid(s.Offers, pUid, pUidNum), getByUid(s.Accepts, pUid, pUidNum) == true, getByUid(s.Accepts, myUid, P.UserId) == true
-		if myAcc and not st.confirmedAccMode then st.confirmedAccMode = st.accMode end
+		if myAcc and not st.confirmedAccMode then st.confirmedAccMode = st.lastAccMode end
 		if tblCount(pOffers) > 0 and pAcc and not myAcc and (os.clock() - st.tAcc) >= 1.8 then st.tAcc = os.clock(); sendAccept(s.SessionID) end
 		return 0.35
 	elseif s and (s.State == "Completed" or s.State == "Cancelled") then
@@ -586,6 +600,7 @@ local function tickHolder()
 		if (os.clock() - pend.lastTry) >= 1.6 then
 			pend.lastTry = os.clock(); pend.tries = pend.tries + 1
 			local cm = st.confirmedConfirmMode or st.confirmMode
+			st.lastConfirmMode = cm
 			setStatus("HOLDER_CONFIRM", string.format("Confirm %s (m%d)", snd.Name, cm))
 			print(string.format("[BSS_AutoTrade_RAW] OUT TradePlayerConfirmStart mode=%d sender=%s sid=%s", cm, snd.Name, tostring(sid)))
 			if cm == 1 then fireRem("TradePlayerConfirmStart", snd, sid) elseif cm == 2 then fireRem("TradePlayerConfirmStart", sid) else fireRem("TradePlayerConfirmStart", snd) end
@@ -635,19 +650,19 @@ local function tickAlt()
 		if s.State == "Resolving" then setStatus("RESOLVING", "Dang hoan tat trade..."); return 0.4 end
 		local myOffers, myAcc = getByUid(s.Offers, myUid, P.UserId), getByUid(s.Accepts, myUid, P.UserId) == true
 		local myCount, nextItem = tblCount(myOffers), nil
-		if myAcc and not st.confirmedAccMode then st.confirmedAccMode = st.accMode end
+		if myAcc and not st.confirmedAccMode then st.confirmedAccMode = st.lastAccMode end
 		if myCount < 16 and (CFG.MAX_ITEMS == 0 or (st.transferred + myCount) < CFG.MAX_ITEMS) then
 			for _, it in ipairs(book) do if not st.offered[it.uid] then nextItem = it; break end end
 		end
 		if nextItem and not myAcc then
-			if (os.clock() - st.tAdd) >= 1.2 then
+			if (os.clock() - st.tAdd) >= 1.0 then
 				st.tAdd = os.clock(); local m = st.confirmedMode or st.addMode; local prev = myCount
 				setStatus("ADD_ITEM", string.format("Bo %s (mode %d)", nextItem.name, m))
-				print(string.format("[BSS_AutoTrade_RAW] OUT TradePlayerAddItem mode=%d name=%s native=%s", m, nextItem.name, tostring(nextItem.native)))
-				local okAdd = (m == 1 and fireRem("TradePlayerAddItem", "Sticker", nextItem.file)) or (m == 2 and fireRem("TradePlayerAddItem", { Category = "Sticker", File = nextItem.file })) or (m == 3 and fireRem("TradePlayerAddItem", nextItem.file)) or fireRem("TradePlayerAddItem", "Sticker", nextItem.key)
+				local okAdd, addRet = sendAddItem(m, s.SessionID, nextItem, prev + 1)
+				print(string.format("[BSS_AutoTrade_RAW] OUT TradePlayerAddItem mode=%d name=%s native=%s%s", m, nextItem.name, tostring(nextItem.native), addRet ~= nil and (" ret=" .. tostring(addRet)) or ""))
 				local confirmed = false
 				if okAdd then
-					local dl = os.clock() + 1.8
+					local dl = os.clock() + 1.5
 					while os.clock() < dl and st.alive do
 						task.wait(0.2); local lo = st.sess and getByUid(st.sess.Offers, myUid, P.UserId)
 						if tblCount(lo) > prev then confirmed = true; break end; if st.tDeny >= st.tAdd then break end
@@ -656,7 +671,13 @@ local function tickAlt()
 				if confirmed then
 					st.offered[nextItem.uid] = true; st.sessionOffered = st.sessionOffered + 1
 					if not st.confirmedMode then st.confirmedMode = m; print("[BSS_AutoTrade_RAW] CONFIRMED AddItem mode=" .. m) end
-				elseif not st.confirmedMode then st.addMode = (st.addMode % 4) + 1 end
+				else
+					if not st.loggedFileSample then
+						st.loggedFileSample = true
+						print("[BSS_AutoTrade_RAW] FileSample key=" .. tostring(nextItem.key) .. " fields={" .. describeSample(nextItem.file) .. "}")
+					end
+					if not st.confirmedMode then st.addMode = (st.addMode % 11) + 1 end
+				end
 			end
 		elseif myCount > 0 and not myAcc and (os.clock() - st.tAcc) >= 1.8 then st.tAcc = os.clock(); setStatus("ACCEPT", "Dang Accept giao dich..."); sendAccept(s.SessionID)
 		else setStatus("WAIT_ACCEPT", "Cho " .. holder.Name .. " Accept...") end
