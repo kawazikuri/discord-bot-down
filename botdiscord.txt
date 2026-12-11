@@ -171,7 +171,7 @@ end
 
 local function findChildPath(root, ...)
 	local cur = root
-	for i = 1, select("#", ...) do if not cur then return nil end; cur = cur:FindFirstChild(select(i, ...)) end
+	for _, seg in ipairs({ ... }) do if not cur then return nil end; cur = cur:FindFirstChild(seg) end
 	return cur
 end
 local statsRem = ev("RetrievePlayerStats")
@@ -212,7 +212,7 @@ local function buildTypeIndex()
 		end
 	end
 end
-buildTypeIndex()
+pcall(buildTypeIndex)
 
 local RAW_TYPE_KEYS = { "TypeName", "StickerType", "Type", "Name", "StickerTypeID", "StickerTypeId", "TypeID", "TypeId", "T", "TID", "TypeIndex", "StickerTypeIndex", "TypeDef", "typeName", "stickerType", "type", "name", "typeId", "typeID", "stickerTypeId", "t", "tid" }
 local function matchTypeHint(v)
@@ -445,24 +445,6 @@ local function getByUid(tbl, uidStr, uidNum)
 end
 
 if game.PlaceId == HUB_PLACE then
-	local remList = {}
-	for _, ch in ipairs(eventsFolder:GetChildren()) do
-		if ch.Name:find("Trade", 1, true) or ch.Name:find("Sticker", 1, true) then
-			table.insert(remList, ch.Name .. ":" .. (ch:IsA("RemoteEvent") and "RE" or ch:IsA("RemoteFunction") and "RF" or ch.ClassName))
-		end
-	end
-	table.sort(remList)
-	print("[BSS_AutoTrade_RAW] Remotes: " .. table.concat(remList, ", "))
-	local stChildren = {}
-	local sf = RS:FindFirstChild("Stickers")
-	if sf then for _, c in ipairs(sf:GetChildren()) do table.insert(stChildren, c.Name) end end
-	print("[BSS_AutoTrade_RAW] RS.Stickers: " .. table.concat(stChildren, ", ") .. " | typeDefs=" .. tblCount(typeDefs))
-
-	local initSnap = readStickerSnapshot(false)
-	print(string.format("[BSS_AutoTrade_RAW] InitScan src=%s rawB=%d rawI=%d res=%d nat=%d targets=%d%s",
-		tostring(initSnap.source), initSnap.rawBook, initSnap.rawInbox, initSnap.resolved, initSnap.nativeResolved,
-		#initSnap.book + #initSnap.inbox, initSnap.sampleDiag and (" sample={" .. initSnap.sampleDiag .. "}") or ""))
-
 	local rInf = ev("TradeInformOfRequest")
 	if rInf and rInf:IsA("RemoteEvent") then
 		table.insert(st.conns, rInf.OnClientEvent:Connect(function(sender, sid)
@@ -500,6 +482,24 @@ if game.PlaceId == HUB_PLACE then
 	if rRes and rRes:IsA("RemoteEvent") then
 		table.insert(st.conns, rRes.OnClientEvent:Connect(function() st.pending = nil; print("[BSS_AutoTrade_RAW] IN TradeRequestRescinded") end))
 	end
+
+	pcall(function()
+		local remList = {}
+		for _, ch in ipairs(eventsFolder:GetChildren()) do
+			if ch.Name:find("Trade", 1, true) or ch.Name:find("Sticker", 1, true) then
+				table.insert(remList, ch.Name .. ":" .. (ch:IsA("RemoteEvent") and "RE" or ch:IsA("RemoteFunction") and "RF" or ch.ClassName))
+			end
+		end
+		table.sort(remList)
+		print("[BSS_AutoTrade_RAW] Remotes: " .. table.concat(remList, ", "))
+		local stChildren, sf = {}, RS:FindFirstChild("Stickers")
+		if sf then for _, c in ipairs(sf:GetChildren()) do table.insert(stChildren, c.Name) end end
+		print("[BSS_AutoTrade_RAW] RS.Stickers: " .. table.concat(stChildren, ", ") .. " | typeDefs=" .. tblCount(typeDefs))
+		local initSnap = readStickerSnapshot(false)
+		print(string.format("[BSS_AutoTrade_RAW] InitScan src=%s rawB=%d rawI=%d res=%d nat=%d targets=%d%s",
+			tostring(initSnap.source), initSnap.rawBook, initSnap.rawInbox, initSnap.resolved, initSnap.nativeResolved,
+			#initSnap.book + #initSnap.inbox, initSnap.sampleDiag and (" sample={" .. initSnap.sampleDiag .. "}") or ""))
+	end)
 end
 local myUid = tostring(P.UserId)
 local function clickButtons(inTradeLayerOnly, keywords)
