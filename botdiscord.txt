@@ -16,6 +16,8 @@ local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local TeleportService = game:GetService("TeleportService")
 local StarterGui = game:GetService("StarterGui")
+local GuiService = game:GetService("GuiService")
+local VIM = nil; pcall(function() VIM = game:GetService("VirtualInputManager") end)
 local env = (type(getgenv) == "function" and getgenv()) or _G
 
 local P = Players.LocalPlayer
@@ -107,9 +109,9 @@ local st = {
 	phase = "INIT", msg = "Starting...", err = nil, transferred = 0, sessionOffered = 0,
 	initialCount = nil, done = false, sess = nil, pending = nil, offered = {},
 	reqMode = 1, confirmedReqMode = nil, confirmMode = 1, lastConfirmMode = 1, confirmedConfirmMode = nil,
-	addMode = 1, confirmedMode = nil, accMode = 1, lastAccMode = 1, confirmedAccMode = nil, lastAccInfo = "", conns = {},
+	addMode = 1, confirmedMode = nil, accMode = 1, lastAccMode = 1, confirmedAccMode = nil, lastAccInfo = "", accUiTried = 0, conns = {},
 	tTp = 0, tReq = 0, tHeard = 0, tClaim = 0, tAdd = 0, tAcc = 0, tDeny = 0, tDiag = 0,
-	tpBlocked = false, loggedFileSample = false, loggedAcceptUI = false, lastSessKey = "",
+	tpBlocked = false, loggedFileSample = false, loggedAcceptUI = false, loggedSessKeys = false, lastSessKey = "",
 }
 
 local hud = nil
@@ -467,6 +469,10 @@ if game.PlaceId == HUB_PLACE then
 			if type(info) ~= "table" then return end; st.sess = info
 			local skey = tostring(info.SessionID) .. ":" .. tostring(info.State) .. ":" .. tostring(info.Host) .. ":" .. tostring(info.Player2)
 			if skey ~= st.lastSessKey then st.lastSessKey = skey; print("[BSS_AutoTrade_RAW] IN TradeUpdateInfo " .. skey) end
+			if not st.loggedSessKeys and info.State == "Ongoing" then
+				st.loggedSessKeys = true
+				print("[BSS_AutoTrade_RAW] SessKeys: " .. describeSample(info))
+			end
 		end))
 	end
 	local rDen = ev("TradeServerDeniedCall")
@@ -526,8 +532,8 @@ end
 local function fireGuiButton(btn)
 	local fs = rawget(env, "firesignal") or firesignal
 	local gc = rawget(env, "getconnections") or getconnections
-	local fired, connCount = false, 0
-	for _, sigName in ipairs({ "MouseButton1Click", "Activated", "MouseButton1Down", "MouseButton1Up" }) do
+	local fired, connCount, vimOk, cx, cy = false, 0, false, 0, 0
+	for _, sigName in ipairs({ "MouseButton1Click", "Activated", "TouchTap", "MouseButton1Down", "MouseButton1Up" }) do
 		local okSig, sig = pcall(function() return btn[sigName] end)
 		if okSig and sig ~= nil then
 			if type(fs) == "function" then if pcall(fs, sig) then fired = true end end
@@ -546,7 +552,22 @@ local function fireGuiButton(btn)
 			end
 		end
 	end
-	return fired, connCount
+	if VIM ~= nil then
+		local okV = pcall(function()
+			local inset = GuiService:GetGuiInset()
+			local sg = btn:FindFirstAncestorOfClass("ScreenGui")
+			local offX = (sg and sg.IgnoreGuiInset) and 0 or inset.X
+			local offY = (sg and sg.IgnoreGuiInset) and 0 or inset.Y
+			cx = math.floor(btn.AbsolutePosition.X + btn.AbsoluteSize.X * 0.5 + offX)
+			cy = math.floor(btn.AbsolutePosition.Y + btn.AbsoluteSize.Y * 0.5 + offY)
+			VIM:SendMouseMoveEvent(cx, cy, game)
+			VIM:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
+			task.wait(0.06)
+			VIM:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
+		end)
+		if okV then vimOk = true end
+	end
+	return (fired or vimOk), connCount, vimOk, cx, cy
 end
 local function hasCancelNearby(btn, pg)
 	local cur = btn.Parent
@@ -564,13 +585,13 @@ local function hasCancelNearby(btn, pg)
 end
 local function clickAcceptUI()
 	local clicked = false
-	pcall(function()
+	local okUi, uiErr = pcall(function()
 		local pg = P:FindFirstChild("PlayerGui"); if not pg then return end
 		local bestBtn, bestScore, bestTxt = nil, -1, ""
 		for _, sg in ipairs(pg:GetChildren()) do
 			if sg:IsA("ScreenGui") and sg.Enabled and not (hud and hud.gui == sg) then
 				for _, d in ipairs(sg:GetDescendants()) do
-					if (d:IsA("TextButton") or d:IsA("ImageButton")) and isGuiVisible(d, pg) then
+					if (d:IsA("TextButton") or d:IsA("ImageButton")) and isGuiVisible(d, pg) and d.AbsoluteSize.X >= 20 and d.AbsoluteSize.Y >= 12 then
 						local nl, txt = d.Name:lower(), getButtonText(d, pg)
 						local bad = txt:find("unaccept", 1, true) or txt:find("accepted", 1, true) or txt:find("cancel", 1, true)
 							or nl:find("unaccept", 1, true) or nl:find("cancel", 1, true)
@@ -583,16 +604,20 @@ local function clickAcceptUI()
 			end
 		end
 		if bestBtn then
-			local fired, conns = fireGuiButton(bestBtn); clicked = fired
+			local fired, conns, vimOk, cx, cy = fireGuiButton(bestBtn); clicked = fired
 			if not st.loggedAcceptUI then
 				st.loggedAcceptUI = true
-				print(string.format("[BSS_AutoTrade_RAW] AcceptUI hit=%s txt='%s' fired=%s conns=%d", bestBtn:GetFullName(), bestTxt, tostring(fired), conns))
+				print(string.format("[BSS_AutoTrade_RAW] AcceptUI hit=%s txt='%s' fired=%s conns=%d vim=%s pos=(%d,%d)", bestBtn:GetFullName(), bestTxt, tostring(fired), conns, tostring(vimOk), cx, cy))
 			end
 		elseif not st.loggedAcceptUI then
 			st.loggedAcceptUI = true
 			print("[BSS_AutoTrade_RAW] AcceptUI NOT_FOUND")
 		end
 	end)
+	if not okUi then
+		st.err = "UI_ERR:" .. tostring(uiErr)
+		print("[BSS_AutoTrade_RAW] AcceptUI ERR: " .. tostring(uiErr))
+	end
 	return clicked
 end
 local function clickTradePromptUI()
@@ -670,25 +695,35 @@ local function findAcceptRemote()
 	end
 	return "TradePlayerAccept"
 end
-local function sendAccept(sessionId)
+local function sendAccept(sessionId, s, pUid, pUidNum)
+	if st.accUiTried == 0 then
+		st.accUiTried = 1
+		st.lastAccInfo = "AcceptUI"
+		clickAcceptUI()
+		return
+	end
+	st.accUiTried = st.accUiTried + 1
 	local remName = findAcceptRemote()
 	local m = st.confirmedAccMode or st.accMode
 	st.lastAccMode = m
+	local myOffers = getByUid(s and s.Offers, myUid, P.UserId)
+	local pOffers = getByUid(s and s.Offers, pUid, pUidNum)
 	local ok, ret
-	if m == 1 then ok, ret = fireRem(remName)
-	elseif m == 2 then ok, ret = fireRem(remName, true)
-	elseif m == 3 then ok, ret = fireRem(remName, sessionId)
-	elseif m == 4 then ok, ret = fireRem(remName, sessionId, true)
-	elseif m == 5 then ok, ret = fireRem(remName, true, sessionId)
-	elseif m == 6 then ok, ret = fireRem(remName, "Accept")
-	else ok, ret = fireRem(remName, sessionId, "Accept") end
+	if m == 1 then ok, ret = fireRem(remName, sessionId, s and s.Offers)
+	elseif m == 2 then ok, ret = fireRem(remName, sessionId, true, s and s.Offers)
+	elseif m == 3 then ok, ret = fireRem(remName, sessionId, s and s.Offers, true)
+	elseif m == 4 then ok, ret = fireRem(remName, sessionId, s)
+	elseif m == 5 then ok, ret = fireRem(remName, sessionId, pOffers)
+	else ok, ret = fireRem(remName, sessionId, myOffers, pOffers) end
 	st.lastAccInfo = remName .. ":m" .. tostring(m) .. (ok and "" or (" ERR:" .. tostring(ret)))
 	if not ok then st.err = tostring(ret) end
 	print(string.format("[BSS_AutoTrade_RAW] OUT %s mode=%d sid=%s ok=%s ret=%s", remName, m, tostring(sessionId), tostring(ok), tostring(ret)))
-	if not st.confirmedAccMode then st.accMode = (st.accMode % 7) + 1 end
-	task.delay(0.45, function()
-		if st.sess and st.sess.State == "Ongoing" and getByUid(st.sess.Accepts, myUid, P.UserId) ~= true then clickAcceptUI() end
-	end)
+	if not st.confirmedAccMode then st.accMode = (st.accMode % 6) + 1 end
+	if st.accUiTried % 2 == 0 then
+		task.delay(0.5, function()
+			if st.sess and st.sess.State == "Ongoing" and getByUid(st.sess.Accepts, myUid, P.UserId) ~= true then clickAcceptUI() end
+		end)
+	end
 end
 local function tickHolder()
 	local s = st.sess
@@ -700,7 +735,7 @@ local function tickHolder()
 		local pOffers, pAcc, myAcc = getByUid(s.Offers, pUid, pUidNum), getByUid(s.Accepts, pUid, pUidNum) == true, getByUid(s.Accepts, myUid, P.UserId) == true
 		if myAcc and not st.confirmedAccMode then st.confirmedAccMode = st.lastAccMode end
 		if tblCount(pOffers) > 0 and pAcc and not myAcc then
-			if (os.clock() - st.tAcc) >= 1.8 then st.tAcc = os.clock(); sendAccept(s.SessionID) end
+			if (os.clock() - st.tAcc) >= 1.8 then st.tAcc = os.clock(); sendAccept(s.SessionID, s, pUid, pUidNum) end
 			setStatus("HOLDER_ACCEPT", "Dang Accept (" .. (st.lastAccInfo ~= "" and st.lastAccInfo or ("m" .. st.accMode)) .. ")")
 		elseif myAcc then
 			setStatus("HOLDER_ACCEPTED", "Da Accept, cho hoan tat...")
@@ -709,7 +744,7 @@ local function tickHolder()
 		end
 		return 0.35
 	elseif s and (s.State == "Completed" or s.State == "Cancelled") then
-		st.sess = nil; st.offered = {}; st.pending = nil; st.loggedAcceptUI = false; setStatus("HOLDER_IDLE", "Xong 1 luot (" .. tostring(s.State) .. "), cho luot sau"); return 0.5
+		st.sess = nil; st.offered = {}; st.pending = nil; st.loggedAcceptUI = false; st.accUiTried = 0; setStatus("HOLDER_IDLE", "Xong 1 luot (" .. tostring(s.State) .. "), cho luot sau"); return 0.5
 	elseif st.pending and st.pending.sender then
 		local pend = st.pending; local snd, sid = pend.sender, pend.sid
 		if not senderAllowed(snd) then st.pending = nil; print("[BSS_AutoTrade_RAW] OUT TradePlayerDenyRequest stranger=" .. tostring(snd)); fireRem("TradePlayerDenyRequest", snd, sid); return 0.4 end
@@ -751,8 +786,8 @@ local function tickAlt()
 			end
 			return 2
 		end
-		st.sess = nil; st.offered = {}; st.loggedAcceptUI = false; return 0.8
-	elseif s and s.State == "Cancelled" then st.sess = nil; st.offered = {}; st.sessionOffered = 0; st.loggedAcceptUI = false end
+		st.sess = nil; st.offered = {}; st.loggedAcceptUI = false; st.accUiTried = 0; return 0.8
+	elseif s and s.State == "Cancelled" then st.sess = nil; st.offered = {}; st.sessionOffered = 0; st.loggedAcceptUI = false; st.accUiTried = 0 end
 	local snap = readStickerSnapshot(false); local book, inbox = snap.book, snap.inbox
 	if snap.stats ~= nil and st.initialCount == nil then st.initialCount = #book + #inbox end
 	if #inbox > 0 and (not s or s.State ~= "Ongoing") and (os.clock() - st.tClaim) >= 4 then
@@ -797,7 +832,7 @@ local function tickAlt()
 				end
 			end
 		elseif myCount > 0 and not myAcc then
-			if (os.clock() - st.tAcc) >= 1.8 then st.tAcc = os.clock(); sendAccept(s.SessionID) end
+			if (os.clock() - st.tAcc) >= 1.8 then st.tAcc = os.clock(); sendAccept(s.SessionID, s, hUid, holder.UserId) end
 			setStatus("ACCEPT", string.format("Dang Accept (%s)", st.lastAccInfo ~= "" and st.lastAccInfo or ("m" .. st.accMode)))
 		elseif myAcc then setStatus("WAIT_ACCEPT", "Da Accept -> Cho " .. holder.Name .. " Accept...")
 		else setStatus("WAIT_OFFER", "Cho cap nhat o Offer...") end
