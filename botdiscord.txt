@@ -1,691 +1,90 @@
--- BSS Auto Trade RAW (100% Standalone - Zero Files, Zero HTTP, Zero Dashboard)
--- Copy-paste toan bo file nay vao Solara hoac gia lap roi bam Execute.
+-- =========================================================================
+-- BSS HOLDER (GOM SIGN) - RAW LUA (ZEROFARM & EXECUTOR READY)
+-- Dung chung cho moi acc gom trong Rental Holder (khong hardcode ten acc).
+-- Cau truc tach lop (CFG -> ADAPTER -> LOGIC) de de dang convert 100% SDK.
+-- =========================================================================
+
 local CFG = {
-	HOLDER_USERNAME = "Kawai_Kuri", -- Nick acc gom (Holder)
-	ALLOWED_SENDERS = { "catwolfpro991" }, -- Danh sach Alt duoc phep gui do (de {} = nhan tat ca)
-	MIN_VALUE = 1.0, -- 1.0 = 12 Star Sign + tat ca item BSSM >= 1.0 | Dat 0.01 de test bang 1 sticker rac
-	MAX_ITEMS = 0, -- 0 = trade sach do dat chuan | Dat 1 khi muon test dung 1 mon
-	REQUIRE_TRADE_UNLOCKED = true, -- Bat buoc >= 20 ong + Playtime/Ability Cadet + Battle Hotshot
-	HOLDER_JOB_ID = "", -- Tuy chon: dan JobId cua Holder neu muon Alt tu nhay tu map chinh (1537690962)
-	AUTO_RETURN_MAIN = false, -- true = trade xong quay ve 1537690962 | false = dung / goi zp.done()
-	SHOW_HUD = true, -- Hien hop trang thai goc duoi trai man hinh
-	INCLUDE_BORDERLINE_1 = false, -- true = gom them 7 mon BSSM 0.75-0.95 (Ticket Voucher, Tornado, Wavy Gold, ...)
-	PORTAL_TWEEN_SPEED = 65, -- Toc do tween den CFrame A (studs/s)
-	PORTAL_AB_SPEED = 35, -- Toc do di thang theo vector AB giu nguyen huong khong dung (studs/s)
-	PORTAL_AB_MAX_TIME = 30, -- Gioi han an toan (giay) neu chua teleport thi thu lai tu A (dat 0 = khong bao gio dung)
+	-- De {} de nhan tu MOI acc Alt (quy mo lon). Hoac dien whitelist: { "alt1", "alt2" }
+	ALLOWED_SENDERS = {},
+	-- Gioi han so luot trade truoc khi goi zp.done() (0 = treo 24/7 khong doi acc)
+	MAX_TRADES_BEFORE_DONE = 0,
+	DONE_FOLDER = "",
+	-- Thong so di chuyen qua cong Trade Hub (Map chinh -> Hub)
+	PORTAL_TWEEN_SPEED = 65,
+	PORTAL_AB_SPEED = 35,
+	PORTAL_AB_MAX_TIME = 30,
 }
 
 local MAIN_PLACE, HUB_PLACE = 1537690962, 15579077077
 local HUB_PORTAL_A = CFrame.new(182.67, 44.86, 487.65)
 local HUB_PORTAL_B = CFrame.new(215.25, 44.86, 510.05)
+
+-- [ADAPTER LAYER] - Khi convert SDK chi can thay lop nay bang api.*
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
-local TeleportService = game:GetService("TeleportService")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
-local StarterGui = game:GetService("StarterGui")
-local GuiService = game:GetService("GuiService")
-local VIM = nil; pcall(function() VIM = game:GetService("VirtualInputManager") end)
 local env = (type(getgenv) == "function" and getgenv()) or _G
 
-local P = Players.LocalPlayer
+local P = Players.LocalPlayer or Players.PlayerAdded:Wait()
 if not P or (game.PlaceId ~= MAIN_PLACE and game.PlaceId ~= HUB_PLACE) then
-	warn("[AutoTradeRaw] Hay vao Bee Swarm (1537690962) hoac Trade Hub (15579077077).")
+	warn("[BSS_HOLDER_RAW] Sai PlaceId:", game.PlaceId)
 	return
 end
-if type(env.BSS_RAW_TRADE) == "table" and type(env.BSS_RAW_TRADE.stop) == "function" then
-	pcall(env.BSS_RAW_TRADE.stop)
+
+if type(env.BSS_HOLDER_RAW) == "table" and type(env.BSS_HOLDER_RAW.stop) == "function" then
+	pcall(env.BSS_HOLDER_RAW.stop)
 end
 
--- Bang gia BSSM (2026-12-08 + bssmvalues.com + alias Cub/Hive Skin/Voucher): 57 nhom >= 1.0 + BBM + 7 borderline
-local VALUABLE_BSSM = {
-	-- 12 Star Signs (1.0)
-	["aquariusstarsign"] = 1, ["ariesstarsign"] = 1, ["cancerstarsign"] = 1, ["capricornstarsign"] = 1,
-	["geministarsign"] = 1, ["leostarsign"] = 1, ["librastarsign"] = 1, ["piscesstarsign"] = 1,
-	["sagittariusstarsign"] = 1, ["scorpiostarsign"] = 1, ["taurusstarsign"] = 1, ["virgostarsign"] = 1,
-	-- Cub Skins (220 -> 7.75, gom ca ten goc lan duoi Skin)
-	["beecub"] = 220, ["beecubskin"] = 220,
-	["snowcub"] = 120, ["snowcubskin"] = 120,
-	["peppermintcub"] = 110, ["peppermintcubskin"] = 110, ["peppermintrobocub"] = 110, ["peppermintrobocubskin"] = 110,
-	["gloomycub"] = 56, ["gloomycubskin"] = 56,
-	["noobcub"] = 40, ["noobcubskin"] = 40,
-	["gingerbreadcub"] = 32, ["gingerbreadcubskin"] = 32,
-	["petalcub"] = 28, ["petalcubskin"] = 28,
-	["doodlecub"] = 18, ["doodlecubskin"] = 18,
-	["browncub"] = 17, ["browncubskin"] = 17,
-	["stickcub"] = 11.5, ["stickcubskin"] = 11.5,
-	["starcub"] = 8.75, ["starcubskin"] = 8.75,
-	["robocub"] = 7.75, ["robocubskin"] = 7.75,
-	-- Hive Skins >= 1.0
-	["icycrownedhiveskin"] = 36.5, ["icycrownedhive"] = 36.5,
-	["wavypurplehiveskin"] = 21, ["wavypurplehive"] = 21,
-	["doodlehiveskin"] = 8.5, ["doodlehive"] = 8.5, ["wavydoodlehiveskin"] = 8.5, ["wavydoodlehive"] = 8.5,
-	["wavycyanhiveskin"] = 1.75, ["wavycyanhive"] = 1.75,
-	-- Vouchers >= 1.0 (gom alias 2x / x2)
-	["offlinevoucher"] = 25.5, ["offline"] = 25.5,
-	["bearbeevoucher"] = 9.25,
-	["cubbuddyvoucher"] = 7.125, ["cubvoucher"] = 7.125,
-	["beegathervoucher"] = 6.125, ["2xbeegathervoucher"] = 6.125, ["x2beegathervoucher"] = 6.125, ["2xbeegather"] = 6.125,
-	["convertspeedvoucher"] = 3.875, ["2xconvertspeedvoucher"] = 3.875, ["x2convertspeedvoucher"] = 3.875, ["2xconvertspeed"] = 3.875, ["2xconvert"] = 3.875,
-	-- Stamps, Columns, Nessie & Rare Stickers >= 1.0
-	["nessie"] = 37.5,
-	["ioniccolumnbase"] = 21, ["ioniccolumntop"] = 21, ["ioniccolumnmiddle"] = 5.5,
-	["strandedsunbear"] = 14.5, ["gloweringgummybear"] = 12.5, ["royalsymbol"] = 9.5,
-	["roundbasicbee"] = 5.75, ["cyanhiltedsword"] = 4.25, ["abstractcolorpainting"] = 3.75,
-	["pepperpatchstamp"] = 2.75, ["pinetreeforeststamp"] = 2.75, ["wallcrack"] = 2.5, ["bearbeeoffer"] = 2.25,
-	["eviction"] = 1.75, ["sittingmotherbear"] = 1.75, ["tabbyfrombehind"] = 1.75,
-	["leftgoldswirlfleuron"] = 1.75, ["leftmythicgemfleuron"] = 1.75, ["leftshiningdiamondfleuron"] = 1.75,
-	["rightgoldswirlfleuron"] = 1.75, ["rightmythicgemfleuron"] = 1.75, ["rightshiningdiamondfleuron"] = 1.75,
-	["auryn"] = 1.25,
-	["bbmfrombelow"] = 1, -- Sticker Beesmas hiem (tradable, TBD tren BSSM)
-	-- 7 muc borderline hi == 1.0 (chua tinh vao >= 1.0 tru khi bat INCLUDE_BORDERLINE_1)
-	["ticketvoucher"] = 0.95,
-	["flyingfestivebee"] = 0.875, ["partyrobobear"] = 0.875, ["prismaticmushroom"] = 0.875, ["tornado"] = 0.875,
-	["wavygoldhiveskin"] = 0.875, ["wavygoldhive"] = 0.875, ["wavyyellowhiveskin"] = 0.875, ["wavyyellowhive"] = 0.875,
-	["pearlgirl"] = 0.75,
-}
-
-local function norm(s)
-	return type(s) == "string" and (s:lower():gsub("[^%w]", "")) or ""
+local eventsFolder = RS:WaitForChild("Events", 25)
+if not eventsFolder then
+	warn("[BSS_HOLDER_RAW] Khong tim thay ReplicatedStorage.Events")
+	return
 end
 
-local function getItemValue(name)
-	local k = norm(name)
-	if k == "" then return nil end
-	if VALUABLE_BSSM[k] then return VALUABLE_BSSM[k] end
-	if k:find("starsign", 1, true) then return 1.0 end
-	return nil
-end
-
-local function isTargetSticker(name)
-	local val = getItemValue(name)
-	if val and val >= CFG.MIN_VALUE then return true, val end
-	if CFG.INCLUDE_BORDERLINE_1 and val and val >= 0.75 then return true, val end
-	if CFG.MIN_VALUE < 1.0 and type(name) == "string" and #name > 0 then
-		return true, val or 0.01
-	end
-	return false, val or 0
-end
-
-local getIdFn = getthreadidentity or getidentity or env.getthreadidentity or env.getidentity
-local setIdFn = setthreadidentity or setidentity or env.setthreadidentity or env.setidentity
-
-local function callWithId(targetId, fn, ...)
-	if type(fn) ~= "function" then return false, "NOT_FN" end
-	local prev, chg = nil, false
-	if targetId ~= nil and type(getIdFn) == "function" and type(setIdFn) == "function" then
-		local ok, id = pcall(getIdFn)
-		if ok and type(id) == "number" and id ~= targetId then prev = id; chg = pcall(setIdFn, targetId) end
-	end
-	local res = table.pack(pcall(fn, ...))
-	if chg and prev ~= nil then pcall(setIdFn, prev) end
-	return table.unpack(res, 1, res.n)
-end
-
-local function requireTry(reqFn, mod)
-	if typeof(mod) ~= "Instance" or not mod:IsA("ModuleScript") then return nil end
-	for _, tid in ipairs({ false, 5, 2 }) do
-		local ok, res = callWithId(tid and tid or nil, reqFn, mod)
-		if ok and type(res) == "table" then return res end
-	end
-	return nil
-end
-local loaders = { { name = "plain", req = require } }
-local renvFn = getrenv or env.getrenv
-if type(renvFn) == "function" then
-	local ok, g = pcall(renvFn)
-	if ok and type(g) == "table" and type(g.require) == "function" and g.require ~= require then table.insert(loaders, { name = "renv", req = g.require }) end
-end
-
-local st = {
-	alive = true, role = (P.Name:lower() == CFG.HOLDER_USERNAME:lower()) and "HOLDER" or "ALT",
-	phase = "INIT", msg = "Starting...", err = nil, transferred = 0, sessionOffered = 0,
-	initialCount = nil, done = false, sess = nil, pending = nil, offered = {}, completedUids = {},
-	activeTween = nil, activeForce = nil, savedRotate = nil,
-	reqMode = 1, confirmedReqMode = nil, confirmMode = 1, lastConfirmMode = 1, confirmedConfirmMode = nil,
-	addMode = 1, confirmedMode = nil, accMode = 1, lastAccMode = 1, confirmedAccMode = nil, lastAccInfo = "", accUiTried = 0, conns = {},
-	tTp = 0, tReq = 0, tHeard = 0, tClaim = 0, tAdd = 0, tAcc = 0, tDeny = 0, tDiag = 0,
-	tpBlocked = false, loggedFileSample = false, loggedAcceptUI = false, loggedSessKeys = false, lastSessKey = "",
-}
-
-local hud = nil
-local function updateHud()
-	if not hud then return end
-	pcall(function()
-		hud.title.Text = "BSS AutoTrade [" .. st.role .. "] | " .. tostring(game.PlaceId)
-		hud.body.Text = string.format("Phase: %s\n%s\nJob: %s | Sent: %d%s", st.phase, st.msg, tostring(game.JobId or ""):sub(1, 13), st.transferred, st.err and ("\nErr: " .. tostring(st.err):sub(1, 88)) or "")
-	end)
-end
-local function setStatus(phase, msg)
-	st.phase, st.msg = phase, msg or phase
-	local zpTbl = rawget(_G, "zp") or rawget(env, "zp")
-	if type(zpTbl) == "table" and type(zpTbl.status) == "function" then pcall(zpTbl.status, phase .. ": " .. st.msg) end
-	updateHud()
-end
-local function cleanupPortalMotion()
-	if st.activeTween then pcall(function() st.activeTween:Cancel() end); st.activeTween = nil end
-	if st.activeForce then pcall(function() st.activeForce:Destroy() end); st.activeForce = nil end
-	if st.savedRotate then
-		local rot = st.savedRotate; st.savedRotate = nil
-		pcall(function() if rot.h and rot.h.Parent then rot.h.AutoRotate = rot.orig end end)
-	end
-	pcall(function()
-		local ch = P.Character; local r = ch and ch:FindFirstChild("HumanoidRootPart")
-		if r then r.AssemblyLinearVelocity = Vector3.zero end
-	end)
-end
-local function stopAll()
-	st.alive = false
-	cleanupPortalMotion()
-	for _, c in ipairs(st.conns) do pcall(function() c:Disconnect() end) end
-	st.conns = {}; setStatus("STOPPED", "Da dung AutoTrade")
-	if hud and hud.gui then pcall(function() hud.gui:Destroy() end); hud = nil end
-end
-
-if CFG.SHOW_HUD then
-	pcall(function()
-		local pg = P:FindFirstChildOfClass("PlayerGui") or P:WaitForChild("PlayerGui", 5)
-		if not pg then return end
-		local sg = Instance.new("ScreenGui"); sg.Name = "BSS_AutoTrade_HUD"; sg.ResetOnSpawn = false; sg.DisplayOrder = 950; sg.Parent = pg
-		local box = Instance.new("Frame", sg); box.Size = UDim2.fromOffset(336, 126); box.Position = UDim2.new(0, 14, 1, -140)
-		box.BackgroundColor3 = Color3.fromRGB(18, 20, 26); box.BorderSizePixel = 0
-		Instance.new("UICorner", box).CornerRadius = UDim.new(0, 8)
-		local sk = Instance.new("UIStroke", box); sk.Color = Color3.fromRGB(70, 180, 120); sk.Thickness = 1.5
-		local t = Instance.new("TextLabel", box); t.Position = UDim2.fromOffset(10, 6); t.Size = UDim2.fromOffset(256, 18); t.BackgroundTransparency = 1
-		t.Font = Enum.Font.GothamBold; t.TextSize = 12; t.TextColor3 = Color3.fromRGB(115, 225, 155); t.TextXAlignment = Enum.TextXAlignment.Left
-		local btn = Instance.new("TextButton", box); btn.Position = UDim2.fromOffset(274, 6); btn.Size = UDim2.fromOffset(52, 18)
-		btn.BackgroundColor3 = Color3.fromRGB(165, 55, 55); btn.BorderSizePixel = 0; btn.Font = Enum.Font.GothamBold; btn.TextSize = 10; btn.TextColor3 = Color3.new(1, 1, 1); btn.Text = "STOP"
-		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
-		local b = Instance.new("TextLabel", box); b.Position = UDim2.fromOffset(10, 26); b.Size = UDim2.fromOffset(316, 94); b.BackgroundTransparency = 1
-		b.Font = Enum.Font.Gotham; b.TextSize = 11; b.TextColor3 = Color3.fromRGB(230, 234, 240); b.TextWrapped = true
-		b.TextXAlignment = Enum.TextXAlignment.Left; b.TextYAlignment = Enum.TextYAlignment.Top
-		hud = { gui = sg, title = t, body = b }
-		table.insert(st.conns, btn.Activated:Connect(stopAll))
-		updateHud()
-	end)
-end
-
-pcall(function() StarterGui:SetCore("SendNotification", { Title = "BSS AutoTrade RAW", Text = "Role: " .. st.role .. " | Place: " .. game.PlaceId, Duration = 5 }) end)
-print("[BSS_AutoTrade_RAW] Started role=" .. st.role .. " place=" .. tostring(game.PlaceId))
-
-local eventsFolder = RS:WaitForChild("Events", 20)
-if not eventsFolder then st.err = "Missing ReplicatedStorage.Events"; setStatus("ERROR", st.err); return end
-local function ev(n) return eventsFolder:FindFirstChild(n) end
-local function fireRem(n, ...)
-	local r = ev(n); if not r then return false, "MISSING:" .. n end
+local Adapter = {}
+function Adapter.ev(name) return eventsFolder:FindFirstChild(name) end
+function Adapter.fire(name, ...)
+	local r = Adapter.ev(name)
+	if not r then return false, "MISSING:" .. name end
 	if r:IsA("RemoteEvent") then return pcall(function(...) r:FireServer(...) end, ...) end
 	if r:IsA("RemoteFunction") then return pcall(function(...) return r:InvokeServer(...) end, ...) end
 	return false, "BAD_CLASS"
 end
-
-local function findChildPath(root, ...)
-	local cur = root
-	for _, seg in ipairs({ ... }) do if not cur then return nil end; cur = cur:FindFirstChild(seg) end
-	return cur
-end
-local statsRem = ev("RetrievePlayerStats")
-local loadedPairs, stTypeMods, stDataMods = {}, {}, {}
-for _, ldr in ipairs(loaders) do
-	local cache = requireTry(ldr.req, findChildPath(RS, "ClientStatCache"))
-	local stack = requireTry(ldr.req, findChildPath(RS, "StickerStack") or findChildPath(RS, "Stickers", "StickerStack"))
-	local stTypes = requireTry(ldr.req, findChildPath(RS, "Stickers", "StickerTypes"))
-	local stDataMod = requireTry(ldr.req, findChildPath(RS, "Stickers", "StickersPlayerData"))
-	if cache or stack then table.insert(loadedPairs, { name = ldr.name, cache = cache, stack = stack }) end
-	if stTypes then table.insert(stTypeMods, stTypes) end
-	if stDataMod then table.insert(stDataMods, stDataMod) end
-end
-local typeDefs, typeIds, typeNames = {}, {}, {}
-local function addUnique(map, key, name)
-	if not key or key == "" then return end
-	if map[key] == nil then map[key] = name elseif map[key] ~= name then map[key] = false end
-end
-local function buildTypeIndex()
-	for _, m in ipairs(stTypeMods) do
-		if type(m.GetTypes) == "function" then
-			local ok, all = callWithId(nil, m.GetTypes)
-			if not ok or type(all) ~= "table" then ok, all = callWithId(5, m.GetTypes) end
-			if ok and type(all) == "table" then
-				for k, def in pairs(all) do
-					if type(def) == "table" then
-						local name = (type(k) == "string" and #k > 0 and k) or (type(def.Name) == "string" and #def.Name > 0 and def.Name) or (type(def.DisplayName) == "string" and #def.DisplayName > 0 and def.DisplayName) or nil
-						if name then
-							typeDefs[name] = def; addUnique(typeNames, norm(name), name); addUnique(typeNames, norm(def.Name), name); addUnique(typeNames, norm(def.DisplayName), name)
-							if type(k) == "number" then addUnique(typeIds, tostring(k), name) end
-							for _, fv in ipairs({ def.ID or false, def.Id or false, def.TypeID or false, def.TypeId or false }) do
-								if type(fv) == "number" or type(fv) == "string" then addUnique(typeIds, tostring(fv), name) end
-							end
-						end
-					end
-				end
-			end
+function Adapter.telemetry(phase, msg, extra)
+	local zpTbl = rawget(_G, "zp") or rawget(env, "zp")
+	if type(zpTbl) == "table" then
+		if type(zpTbl.status) == "function" then pcall(zpTbl.status, "[HOLDER] " .. phase .. ": " .. msg) end
+		if type(zpTbl.stats) == "function" then
+			local payload = { Role = "HOLDER", PlaceId = game.PlaceId, JobId = game.JobId, Stage = phase, Action = msg }
+			if type(extra) == "table" then for k, v in pairs(extra) do payload[k] = v end end
+			pcall(zpTbl.stats, payload)
 		end
 	end
 end
-pcall(buildTypeIndex)
-
-local RAW_TYPE_KEYS = { "TypeName", "StickerType", "Type", "Name", "StickerTypeID", "StickerTypeId", "TypeID", "TypeId", "T", "TID", "TypeIndex", "StickerTypeIndex", "TypeDef", "typeName", "stickerType", "type", "name", "typeId", "typeID", "stickerTypeId", "t", "tid" }
-local function matchTypeHint(v)
-	if type(v) == "table" then v = rawget(v, "Name") or rawget(v, "ID") or rawget(v, "Id") or rawget(v, "TypeName") end
-	if type(v) ~= "string" and type(v) ~= "number" then return nil end
-	local byName, byId = (type(v) == "string" and typeNames[norm(v)]) or nil, typeIds[tostring(v)]
-	if type(byName) == "string" and type(byId) == "string" and byName ~= byId then return nil end
-	if type(byName) == "string" then return byName end; if type(byId) == "string" then return byId end
-	for _, m in ipairs(stTypeMods) do
-		for _, fn in ipairs({ "Get", "GetType", "GetDef", "FromID" }) do
-			if type(m[fn]) == "function" then
-				local ok, def = callWithId(nil, m[fn], v); if not ok or type(def) ~= "table" then ok, def = callWithId(5, m[fn], v) end
-				if ok and type(def) == "table" then
-					local dn = (type(def.Name) == "string" and #def.Name > 0 and def.Name) or (type(def.DisplayName) == "string" and #def.DisplayName > 0 and def.DisplayName)
-					if dn then return dn end
-				end
-			end
-		end
+function Adapter.done(reason)
+	local zpTbl = rawget(_G, "zp") or rawget(env, "zp")
+	if type(zpTbl) == "table" and type(zpTbl.done) == "function" then
+		pcall(zpTbl.done, CFG.DONE_FOLDER ~= "" and CFG.DONE_FOLDER or nil, reason)
 	end
-	return nil
-end
-local function rawTypeName(entry)
-	if type(entry) == "string" then return matchTypeHint(entry) or (#entry > 0 and entry or nil) end
-	if type(entry) ~= "table" then return nil end
-	local found = nil
-	for _, key in ipairs(RAW_TYPE_KEYS) do
-		local val = rawget(entry, key)
-		if val == nil then local ok, v = pcall(function() return entry[key] end); if ok then val = v end end
-		local n = matchTypeHint(val)
-		if n then if found and found ~= n then return nil end; found = n end
-	end
-	if found then return found end
-	for _, key in ipairs({ "TypeName", "StickerType", "DisplayName", "Name", "Type" }) do
-		local val = rawget(entry, key)
-		if val == nil then local ok, v = pcall(function() return entry[key] end); if ok then val = v end end
-		if type(val) == "string" and #val > 0 then return val end
-	end
-	return nil
-end
-local function resolveStickerName(entry, keyHint, recByObj, recById)
-	if type(entry) == "string" and #entry > 0 then return matchTypeHint(entry) or entry, false end
-	if type(entry) ~= "table" then
-		if type(keyHint) == "string" and #keyHint > 0 then return matchTypeHint(keyHint) or keyHint, false end
-		return nil, false
-	end
-	local fnDef = entry.GetTypeDef
-	if type(fnDef) == "function" then
-		local ok, def = callWithId(nil, fnDef, entry); if not ok or type(def) ~= "table" then ok, def = callWithId(5, fnDef, entry) end
-		if ok and type(def) == "table" then
-			local n = (type(def.Name) == "string" and #def.Name > 0 and def.Name) or (type(def.DisplayName) == "string" and #def.DisplayName > 0 and def.DisplayName)
-			if n then return n, true end
-		end
-	end
-	local fnName = entry.GetTypeName
-	if type(fnName) == "function" then
-		local ok, tn = callWithId(nil, fnName, entry); if not ok or type(tn) ~= "string" or #tn == 0 then ok, tn = callWithId(5, fnName, entry) end
-		if ok and type(tn) == "string" and #tn > 0 then return tn, true end
-	end
-	if recByObj and recByObj[entry] then return recByObj[entry], true end
-	if recById then
-		local idv = rawget(entry, "ID") or rawget(entry, "Id") or rawget(entry, "GUID") or rawget(entry, "UID")
-		if (type(idv) == "string" or type(idv) == "number") and type(recById[tostring(idv)]) == "string" then return recById[tostring(idv)], true end
-	end
-	local rn = rawTypeName(entry); if rn then return rn, false end
-	return nil, false
-end
-local function describeSample(entry)
-	if type(entry) ~= "table" then return "t=" .. type(entry) .. ":" .. tostring(entry):sub(1, 24) end
-	local parts = {}
-	for k, v in pairs(entry) do
-		if #parts >= 12 then break end
-		local ks, vt = tostring(k):sub(1, 16), type(v)
-		if vt == "number" or vt == "boolean" then table.insert(parts, ks .. "=" .. tostring(v))
-		elseif vt == "string" then table.insert(parts, ks .. "='" .. v:sub(1, 20) .. "'")
-		else table.insert(parts, ks .. ":" .. vt) end
-	end
-	table.sort(parts); return #parts > 0 and table.concat(parts, " ") or "{}"
-end
-local function tblCount(t) local n = 0; if type(t) == "table" then for _ in pairs(t) do n = n + 1 end end; return n end
-local lastRpcPacket, lastRpcAt = nil, 0
-local function fetchRpcStats(forceRpc)
-	if not forceRpc and type(lastRpcPacket) == "table" and (os.clock() - lastRpcAt) < 2.5 then return lastRpcPacket end
-	if statsRem and statsRem:IsA("RemoteFunction") then
-		local ok, r = pcall(function() return statsRem:InvokeServer() end)
-		if ok and type(r) == "table" then lastRpcPacket = r; lastRpcAt = os.clock(); return r end
-	end
-	return lastRpcPacket
 end
 
-local function inspectCandidate(label, root, stickersTbl, stackMod, isRpc)
-	local stTbl = (type(stickersTbl) == "table" and stickersTbl)
-		or (type(root) == "table" and type(root.Stickers) == "table" and root.Stickers)
-		or nil
-	local recByObj, recById, donatableFiles = {}, {}, nil
-	if type(stackMod) == "table" and type(stackMod.GetDonatableStickerFiles) == "function" and type(root) == "table" then
-		local ok, files = callWithId(nil, stackMod.GetDonatableStickerFiles, root)
-		if not ok or type(files) ~= "table" then ok, files = callWithId(5, stackMod.GetDonatableStickerFiles, root) end
-		if ok and type(files) == "table" then
-			donatableFiles = files
-			for _, f in pairs(files) do
-				local fn, nat = resolveStickerName(f, nil, nil, nil)
-				if fn and nat then
-					recByObj[f] = fn
-					if type(f) == "table" then
-						local idv = rawget(f, "ID") or rawget(f, "Id")
-						if type(idv) == "string" or type(idv) == "number" then addUnique(recById, tostring(idv), fn) end
-					end
-				end
-			end
-		end
-	end
-	local bookRaw, inboxRaw = type(stTbl) == "table" and stTbl.Book or nil, type(stTbl) == "table" and stTbl.Inbox or nil
-	if type(bookRaw) ~= "table" and type(inboxRaw) ~= "table" and type(root) == "table" then
-		for _, m in ipairs(stDataMods) do
-			for _, fn in ipairs({ "GetBook", "GetStickers", "GetAll" }) do
-				if type(m[fn]) == "function" then
-					local ok, list = callWithId(nil, m[fn], root)
-					if ok and type(list) == "table" then bookRaw = list; break end
-				end
-			end
-			if bookRaw then break end
-		end
-	end
-	local book, inbox, resolved, nativeResolved, bookResolved, sampleDiag = {}, {}, 0, 0, 0, nil
-	local function scanBucket(bucket, out, tag, countForBook)
-		if type(bucket) ~= "table" then return end
-		for k, entry in pairs(bucket) do
-			local name, isNative = resolveStickerName(entry, k, recByObj, recById)
-			if name then
-				resolved = resolved + 1; if isNative then nativeResolved = nativeResolved + 1 end; if countForBook then bookResolved = bookResolved + 1 end
-				local ok, val = isTargetSticker(name)
-				if ok then
-					local rawUid = type(entry) == "table" and (rawget(entry, "GUID") or rawget(entry, "UID") or rawget(entry, "FileID") or tostring(entry)) or tostring(k)
-					local uid = tag .. ":" .. tostring(k) .. ":" .. tostring(rawUid)
-					table.insert(out, { name = name, val = val, key = k, file = entry, uid = uid, native = isNative })
-				end
-			elseif not sampleDiag and tag == "B" then sampleDiag = describeSample(entry) end
-		end
-	end
-	scanBucket(bookRaw, book, "B", true); scanBucket(inboxRaw, inbox, "I", false)
-	if bookResolved == 0 and type(donatableFiles) == "table" and tblCount(donatableFiles) > 0 then scanBucket(donatableFiles, book, "D", true) end
-	table.sort(book, function(a, b) return a.val > b.val end)
-	local rawBook, rawInbox = math.max(tblCount(bookRaw), donatableFiles and tblCount(donatableFiles) or 0), tblCount(inboxRaw)
-	return { source = label, isRpc = isRpc == true, stats = root, book = book, inbox = inbox, rawBook = rawBook, rawInbox = rawInbox, resolved = resolved, nativeResolved = nativeResolved, sampleDiag = sampleDiag }
-end
-local function betterSnap(cand, best)
-	if not cand then return false end; if not best then return true end
-	if cand.nativeResolved ~= best.nativeResolved then return cand.nativeResolved > best.nativeResolved end
-	if cand.resolved ~= best.resolved then return cand.resolved > best.resolved end
-	local cRaw, bRaw = cand.rawBook + cand.rawInbox, best.rawBook + best.rawInbox
-	if cRaw ~= bRaw then return cRaw > bRaw end
-	if cand.isRpc ~= best.isRpc then return not cand.isRpc end
-	return (cand.stats ~= nil) and (best.stats == nil)
-end
-local function readStickerSnapshot(forceRpc)
-	local best = nil
-	for _, entry in ipairs(loadedPairs) do
-		local c, sMod = entry.cache, entry.stack
-		if type(c) == "table" and type(c.Get) == "function" then
-			for _, mode in ipairs({ "atlas", "method", "plain" }) do
-				local function getVal(key)
-					local fn = function() if mode == "atlas" then return c.Get(nil, key) elseif mode == "method" then return c.Get(c, key) else return c.Get(key) end end
-					local ok, res = callWithId(nil, fn); if not ok or type(res) ~= "table" then ok, res = callWithId(5, fn) end
-					return ok and type(res) == "table" and res or nil
-				end
-				local root, stickers = getVal(nil), getVal("Stickers")
-				if type(root) == "table" and type(root.Stickers) == "table" then
-					local cand = inspectCandidate(entry.name .. "_" .. mode .. "_whole", root, root.Stickers, sMod, false)
-					if betterSnap(cand, best) then best = cand end
-				end
-				if type(stickers) == "table" and (type(stickers.Book) == "table" or type(stickers.Inbox) == "table") then
-					local merged = { Stickers = stickers }
-					if type(root) == "table" then for k, v in pairs(root) do if k ~= "Stickers" then merged[k] = v end end end
-					local cand = inspectCandidate(entry.name .. "_" .. mode .. "_targ", merged, stickers, sMod, false)
-					if betterSnap(cand, best) then best = cand end
-				end
-				if root and (not best or best.stats == nil) then
-					local cand = inspectCandidate(entry.name .. "_" .. mode, root, nil, sMod, false)
-					if betterSnap(cand, best) then best = cand end
-				end
-			end
-		end
-	end
-	if forceRpc or not best or best.resolved == 0 or best.stats == nil then
-		local rpc = fetchRpcStats(true)
-		if type(rpc) == "table" then
-			local triedStack = false
-			for _, entry in ipairs(loadedPairs) do
-				if type(entry.stack) == "table" then
-					triedStack = true
-					local cand = inspectCandidate("rpc_" .. entry.name, rpc, rpc.Stickers, entry.stack, true)
-					if betterSnap(cand, best) then best = cand end
-				end
-			end
-			if not triedStack then
-				local cand = inspectCandidate("rpc", rpc, rpc.Stickers, nil, true); if betterSnap(cand, best) then best = cand end
-			end
-		end
-	end
-	return best or { source = "none", stats = nil, book = {}, inbox = {}, rawBook = 0, rawInbox = 0, resolved = 0, nativeResolved = 0 }
-end
-local function readStats(force) local snap = readStickerSnapshot(force); return snap and snap.stats or nil end
-
-local function isTradeUnlocked(stats)
-	local bees = 0
-	if type(stats) == "table" and type(stats.Honeycomb) == "table" then
-		for _, col in pairs(stats.Honeycomb) do
-			if type(col) == "table" then
-				for _, c in pairs(col) do
-					if type(c) == "table" and type(c.Type) == "string" and c.Type ~= "" and c.Type ~= "Empty" and c.Type ~= "UNKNOWN" then
-						bees = bees + 1
-					end
-				end
-			end
-		end
-	end
-	if bees < 20 then return false, "BEES " .. bees .. "/20" end
-	local b = type(stats.Badges) == "table" and stats.Badges or {}
-	if (tonumber(b.Playtime) or 0) < 1 then return false, "NEED_PLAYTIME_CADET" end
-	if (tonumber(b.Ability) or 0) < 1 then return false, "NEED_ABILITY_CADET" end
-	if (tonumber(b.Battle) or 0) < 2 then return false, "NEED_BATTLE_HOTSHOT" end
-	return true, "UNLOCKED"
-end
-
-table.insert(st.conns, TeleportService.TeleportInitFailed:Connect(function(pl, res, msg)
-	if pl == P then st.tpBlocked = true; st.err = "TP_FAIL:" .. tostring(res); setStatus(st.phase, tostring(msg)) end
-end))
-
-local function getByUid(tbl, uidStr, uidNum)
-	if type(tbl) ~= "table" then return nil end
-	return tbl[uidStr] ~= nil and tbl[uidStr] or tbl[uidNum]
-end
-
-if game.PlaceId == HUB_PLACE then
-	local rInf = ev("TradeInformOfRequest")
-	if rInf and rInf:IsA("RemoteEvent") then
-		table.insert(st.conns, rInf.OnClientEvent:Connect(function(sender, sid)
-			st.pending = { sender = sender, sid = sid, at = os.clock(), lastTry = 0, tries = 0 }
-			print("[BSS_AutoTrade_RAW] IN TradeInformOfRequest sender=" .. tostring(sender) .. " sid=" .. tostring(sid))
-		end))
-	end
-	local rHeard = ev("TradeServerHeardRequest")
-	if rHeard and rHeard:IsA("RemoteEvent") then
-		table.insert(st.conns, rHeard.OnClientEvent:Connect(function(...)
-			st.tHeard = os.clock(); if not st.confirmedReqMode then st.confirmedReqMode = st.reqMode end
-			print("[BSS_AutoTrade_RAW] IN TradeServerHeardRequest (reqMode=" .. tostring(st.reqMode) .. ")")
-		end))
-	end
-	local rUpd = ev("TradeUpdateInfo")
-	if rUpd and rUpd:IsA("RemoteEvent") then
-		table.insert(st.conns, rUpd.OnClientEvent:Connect(function(info)
-			if type(info) ~= "table" then return end; st.sess = info
-			local skey = tostring(info.SessionID) .. ":" .. tostring(info.State) .. ":" .. tostring(info.Host) .. ":" .. tostring(info.Player2)
-			if skey ~= st.lastSessKey then st.lastSessKey = skey; print("[BSS_AutoTrade_RAW] IN TradeUpdateInfo " .. skey) end
-			if not st.loggedSessKeys and info.State == "Ongoing" then
-				st.loggedSessKeys = true
-				print("[BSS_AutoTrade_RAW] SessKeys: " .. describeSample(info))
-			end
-		end))
-	end
-	local rDen = ev("TradeServerDeniedCall")
-	if rDen and rDen:IsA("RemoteEvent") then
-		table.insert(st.conns, rDen.OnClientEvent:Connect(function(...)
-			local args, parts = table.pack(...), {}
-			for i = 1, args.n do table.insert(parts, tostring(args[i])) end
-			local reason = #parts > 0 and table.concat(parts, " | ") or "DENIED"
-			st.tDeny = os.clock(); st.err = "DENIED:" .. reason; print("[BSS_AutoTrade_RAW] IN TradeServerDeniedCall: " .. reason)
-		end))
-	end
-	local rRes = ev("TradeRequestRescinded")
-	if rRes and rRes:IsA("RemoteEvent") then
-		table.insert(st.conns, rRes.OnClientEvent:Connect(function() st.pending = nil; print("[BSS_AutoTrade_RAW] IN TradeRequestRescinded") end))
-	end
-
-	pcall(function()
-		local remList = {}
-		for _, ch in ipairs(eventsFolder:GetChildren()) do
-			if ch.Name:find("Trade", 1, true) or ch.Name:find("Sticker", 1, true) then
-				table.insert(remList, ch.Name .. ":" .. (ch:IsA("RemoteEvent") and "RE" or ch:IsA("RemoteFunction") and "RF" or ch.ClassName))
-			end
-		end
-		table.sort(remList)
-		print("[BSS_AutoTrade_RAW] Remotes: " .. table.concat(remList, ", "))
-		local stChildren, sf = {}, RS:FindFirstChild("Stickers")
-		if sf then for _, c in ipairs(sf:GetChildren()) do table.insert(stChildren, c.Name) end end
-		print("[BSS_AutoTrade_RAW] RS.Stickers: " .. table.concat(stChildren, ", ") .. " | typeDefs=" .. tblCount(typeDefs))
-		local initSnap = readStickerSnapshot(false)
-		print(string.format("[BSS_AutoTrade_RAW] InitScan src=%s rawB=%d rawI=%d res=%d nat=%d targets=%d%s",
-			tostring(initSnap.source), initSnap.rawBook, initSnap.rawInbox, initSnap.resolved, initSnap.nativeResolved,
-			#initSnap.book + #initSnap.inbox, initSnap.sampleDiag and (" sample={" .. initSnap.sampleDiag .. "}") or ""))
-	end)
-end
+-- [CORE LOGIC]
 local myUid = tostring(P.UserId)
-local function trimLow(s) return type(s) == "string" and (s:lower():gsub("^%s+", ""):gsub("%s+$", "")) or "" end
-local function isGuiVisible(obj, pg)
-	local cur = obj
-	while cur and cur ~= pg do
-		if cur:IsA("GuiObject") and not cur.Visible then return false end
-		if cur:IsA("ScreenGui") and not cur.Enabled then return false end
-		cur = cur.Parent
-	end
-	return cur == pg
-end
-local function getButtonText(btn, pg)
-	if btn:IsA("TextButton") then
-		local t = trimLow(btn.Text); if t ~= "" then return t end
-	end
-	for _, d in ipairs(btn:GetDescendants()) do
-		if d:IsA("TextLabel") and (not pg or isGuiVisible(d, pg)) then
-			local t = trimLow(d.Text); if t ~= "" then return t end
-		end
-	end
-	return ""
-end
-local function fireGuiButton(btn)
-	local fs = rawget(env, "firesignal") or firesignal
-	local gc = rawget(env, "getconnections") or getconnections
-	local fired, connCount, vimOk, cx, cy = false, 0, false, 0, 0
-	for _, sigName in ipairs({ "MouseButton1Click", "Activated", "TouchTap", "MouseButton1Down", "MouseButton1Up" }) do
-		local okSig, sig = pcall(function() return btn[sigName] end)
-		if okSig and sig ~= nil then
-			if type(fs) == "function" then if pcall(fs, sig) then fired = true end end
-			if type(gc) == "function" then
-				local okGc, list = pcall(gc, sig)
-				if okGc and type(list) == "table" then
-					connCount = connCount + #list
-					for _, c in ipairs(list) do
-						local okC = pcall(function()
-							if type(c.Fire) == "function" then c:Fire()
-							elseif type(c.Function) == "function" then task.spawn(c.Function) end
-						end)
-						if okC then fired = true end
-					end
-				end
-			end
-		end
-	end
-	if VIM ~= nil then
-		local okV = pcall(function()
-			local inset = GuiService:GetGuiInset()
-			local sg = btn:FindFirstAncestorOfClass("ScreenGui")
-			local offX = (sg and sg.IgnoreGuiInset) and 0 or inset.X
-			local offY = (sg and sg.IgnoreGuiInset) and 0 or inset.Y
-			cx = math.floor(btn.AbsolutePosition.X + btn.AbsoluteSize.X * 0.5 + offX)
-			cy = math.floor(btn.AbsolutePosition.Y + btn.AbsoluteSize.Y * 0.5 + offY)
-			VIM:SendMouseMoveEvent(cx, cy, game)
-			VIM:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
-			task.wait(0.06)
-			VIM:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
-		end)
-		if okV then vimOk = true end
-	end
-	return (fired or vimOk), connCount, vimOk, cx, cy
-end
-local function hasCancelNearby(btn, pg)
-	local cur = btn.Parent
-	for _ = 1, 3 do
-		if not cur or cur == pg then break end
-		for _, ch in ipairs(cur:GetDescendants()) do
-			if ch ~= btn and (ch:IsA("TextButton") or ch:IsA("ImageButton")) and isGuiVisible(ch, pg) then
-				local cn, ct = ch.Name:lower(), getButtonText(ch, pg)
-				if cn:find("cancel", 1, true) or ct:find("cancel", 1, true) then return true end
-			end
-		end
-		cur = cur.Parent
-	end
-	return false
-end
-local function clickAcceptUI()
-	local clicked = false
-	local okUi, uiErr = pcall(function()
-		local pg = P:FindFirstChild("PlayerGui"); if not pg then return end
-		local bestBtn, bestScore, bestTxt = nil, -1, ""
-		for _, sg in ipairs(pg:GetChildren()) do
-			if sg:IsA("ScreenGui") and sg.Enabled and not (hud and hud.gui == sg) then
-				for _, d in ipairs(sg:GetDescendants()) do
-					if (d:IsA("TextButton") or d:IsA("ImageButton")) and isGuiVisible(d, pg) and d.AbsoluteSize.X >= 20 and d.AbsoluteSize.Y >= 12 then
-						local nl, txt = d.Name:lower(), getButtonText(d, pg)
-						local bad = txt:find("unaccept", 1, true) or txt:find("accepted", 1, true) or txt:find("cancel", 1, true)
-							or nl:find("unaccept", 1, true) or nl:find("cancel", 1, true)
-						if not bad and (txt == "accept" or (nl:find("accept", 1, true) and (txt == "" or txt:find("accept", 1, true)))) then
-							local sc = 1 + (hasCancelNearby(d, pg) and 2 or 0) + (txt == "accept" and 1 or 0)
-							if sc > bestScore then bestScore = sc; bestBtn = d; bestTxt = txt end
-						end
-					end
-				end
-			end
-		end
-		if bestBtn then
-			local fired, conns, vimOk, cx, cy = fireGuiButton(bestBtn); clicked = fired
-			if not st.loggedAcceptUI then
-				st.loggedAcceptUI = true
-				print(string.format("[BSS_AutoTrade_RAW] AcceptUI hit=%s txt='%s' fired=%s conns=%d vim=%s pos=(%d,%d)", bestBtn:GetFullName(), bestTxt, tostring(fired), conns, tostring(vimOk), cx, cy))
-			end
-		elseif not st.loggedAcceptUI then
-			st.loggedAcceptUI = true
-			print("[BSS_AutoTrade_RAW] AcceptUI NOT_FOUND")
-		end
-	end)
-	if not okUi then
-		st.err = "UI_ERR:" .. tostring(uiErr)
-		print("[BSS_AutoTrade_RAW] AcceptUI ERR: " .. tostring(uiErr))
-	end
-	return clicked
-end
-local function clickTradePromptUI()
-	local clicked = false
-	pcall(function()
-		local pg = P:FindFirstChild("PlayerGui"); local sg = pg and pg:FindFirstChild("ScreenGui"); if not sg then return end
-		for _, d in ipairs(sg:GetDescendants()) do
-			if (d:IsA("TextButton") or d:IsA("ImageButton")) and isGuiVisible(d, pg) and not (hud and hud.gui and d:IsDescendantOf(hud.gui)) then
-				local nl, tl = d.Name:lower(), getButtonText(d, pg)
-				for _, kw in ipairs({ "accepttrade", "confirmtrade", "tradeconfirm", "accept" }) do
-					if nl:find(kw, 1, true) or tl:find(kw, 1, true) then clicked = fireGuiButton(d); break end
-				end
-				if clicked then break end
-			end
-		end
-	end)
-	return clicked
-end
+local st = {
+	alive = true, tradesDone = 0, itemsReceived = 0, lastOfferCount = 0,
+	sess = nil, pending = nil, conns = {},
+	confirmMode = 1, lastConfirmMode = 1, confirmedConfirmMode = nil,
+	accMode = 1, lastAccMode = 1, confirmedAccMode = nil,
+	tTp = 0, tAcc = 0, activeTween = nil, activeForce = nil, savedRotate = nil,
+}
+
+local function tblCount(t) local n = 0; if type(t) == "table" then for _ in pairs(t) do n = n + 1 end end; return n end
+local function getByUid(tbl, uStr, uNum) if type(tbl) ~= "table" then return nil end; return tbl[uStr] ~= nil and tbl[uStr] or tbl[uNum] end
 local function senderAllowed(pl)
 	if typeof(pl) ~= "Instance" or not pl:IsA("Player") then return false end
-	if #CFG.ALLOWED_SENDERS == 0 and next(CFG.ALLOWED_SENDERS) == nil then return true end
+	if next(CFG.ALLOWED_SENDERS) == nil then return true end
 	local low = pl.Name:lower()
 	for k, v in pairs(CFG.ALLOWED_SENDERS) do
 		if (type(k) == "number" and tostring(v):lower() == low) or (tostring(k):lower() == low and v) then return true end
@@ -693,170 +92,108 @@ local function senderAllowed(pl)
 	return false
 end
 
-local function refreshNativeCache()
-	for _, entry in ipairs(loadedPairs) do
-		local c = entry.cache
-		if type(c) == "table" and type(c.Update) == "function" then
-			local ok = callWithId(nil, c.Update, nil)
-			if not ok then ok = callWithId(5, c.Update, nil) end
-			if not ok then callWithId(nil, c.Update, c) end
-		end
+local function cleanupMotion()
+	if st.activeTween then pcall(function() st.activeTween:Cancel() end); st.activeTween = nil end
+	if st.activeForce then pcall(function() st.activeForce:Destroy() end); st.activeForce = nil end
+	if st.savedRotate then
+		local rot = st.savedRotate; st.savedRotate = nil
+		pcall(function() if rot.h and rot.h.Parent then rot.h.AutoRotate = rot.orig end end)
 	end
 end
-local function filterCompleted(list)
-	local out = {}
-	for _, it in ipairs(list or {}) do if not st.completedUids[it.uid] then table.insert(out, it) end end
-	return out
+
+local function stopAll()
+	st.alive = false
+	cleanupMotion()
+	for _, c in ipairs(st.conns) do pcall(function() c:Disconnect() end) end
+	st.conns = {}
+	Adapter.telemetry("STOPPED", "Holder stopped")
 end
-local function tweenToCFrame(root, hum, targetCF, speed, keepMotion)
-	cleanupPortalMotion()
-	st.savedRotate = { h = hum, orig = hum.AutoRotate }
-	hum.AutoRotate = false; hum.Sit = false
-	local bv = Instance.new("BodyVelocity")
-	bv.Name = "BSSHubPortalFlight"
-	bv.MaxForce = Vector3.new(1e7, 1e7, 1e7)
-	bv.Velocity = Vector3.zero
-	bv.Parent = root
-	st.activeForce = bv
-	local dist = (targetCF.Position - root.Position).Magnitude
-	local dur = math.max(0.15, dist / math.max(5, speed))
-	local tw = TweenService:Create(root, TweenInfo.new(dur, Enum.EasingStyle.Linear), { CFrame = targetCF })
-	st.activeTween = tw
-	tw:Play()
-	while st.alive and game.PlaceId == MAIN_PLACE and hum.Parent and hum.Health > 0 and root.Parent and tw.PlaybackState == Enum.PlaybackState.Playing do
-		task.wait(0.05)
-	end
-	if st.activeTween == tw then pcall(function() tw:Cancel() end); st.activeTween = nil end
-	local ok = st.alive and game.PlaceId == MAIN_PLACE and hum.Parent ~= nil and hum.Health > 0 and root.Parent ~= nil
-	if not ok or not keepMotion then cleanupPortalMotion() end
-	return ok, bv
-end
+
 local function enterHubViaPortal()
-	local ch = P.Character
+	local ch = P.Character or workspace:FindFirstChild(P.Name)
 	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-	local root = ch and ch:FindFirstChild("HumanoidRootPart")
+	local root = ch and (ch:FindFirstChild("HumanoidRootPart") or ch.PrimaryPart)
 	if not hum or hum.Health <= 0 or not root then
-		setStatus("WAIT_CHAR", "Cho nhan vat vao map chinh...")
+		Adapter.telemetry("WAIT_CHAR", "Cho nhan vat tai map chinh...")
 		return false
 	end
 	local vecAB = HUB_PORTAL_B.Position - HUB_PORTAL_A.Position
 	local unitAB = (vecAB.Magnitude > 0.01) and vecAB.Unit or Vector3.new(0, 0, 1)
 	local cfA = CFrame.lookAt(HUB_PORTAL_A.Position, HUB_PORTAL_B.Position)
 	local rotAB = cfA - cfA.Position
+
 	st.tTp = os.clock()
-	setStatus("PORTAL_TO_A", "Dang tween den CFrame A...")
-	print(string.format("[BSS_AutoTrade_RAW] Portal A=%s -> AB unit=%s", tostring(HUB_PORTAL_A.Position), tostring(unitAB)))
-	local okA, bv = tweenToCFrame(root, hum, cfA, CFG.PORTAL_TWEEN_SPEED, true)
-	if okA then
-		local speed = math.max(5, CFG.PORTAL_AB_SPEED)
-		local pos = HUB_PORTAL_A.Position
-		local traveled, t0, lastHud = 0, os.clock(), 0
-		setStatus("PORTAL_AB_STRAIGHT", "Di thang vector AB khong dung...")
+	Adapter.telemetry("PORTAL_TO_A", "Di chuyen den cong Trade Hub (A)...")
+	cleanupMotion()
+	st.savedRotate = { h = hum, orig = hum.AutoRotate }
+	pcall(function() hum.AutoRotate = false; hum.Sit = false end)
+
+	local bv = Instance.new("BodyVelocity")
+	bv.Name = "BSSHolderPortalFlight"; bv.MaxForce = Vector3.new(1e7, 1e7, 1e7); bv.Velocity = Vector3.zero; bv.Parent = root
+	st.activeForce = bv
+
+	local dist = (cfA.Position - root.Position).Magnitude
+	local tw = TweenService:Create(root, TweenInfo.new(math.max(0.15, dist / math.max(5, CFG.PORTAL_TWEEN_SPEED)), Enum.EasingStyle.Linear), { CFrame = cfA })
+	st.activeTween = tw; tw:Play()
+	while st.alive and game.PlaceId == MAIN_PLACE and hum.Parent and hum.Health > 0 and root.Parent and tw.PlaybackState == Enum.PlaybackState.Playing do
+		task.wait(0.05)
+	end
+	if st.activeTween == tw then pcall(function() tw:Cancel() end); st.activeTween = nil end
+
+	if st.alive and game.PlaceId == MAIN_PLACE and hum.Parent and hum.Health > 0 and root.Parent then
+		Adapter.telemetry("PORTAL_AB", "Di thang vector A->B vao Trade Hub...")
+		local pos, speed, t0 = HUB_PORTAL_A.Position, math.max(5, CFG.PORTAL_AB_SPEED), os.clock()
 		while st.alive and game.PlaceId == MAIN_PLACE and hum.Parent and hum.Health > 0 and root.Parent do
-			local dt = RunService.Heartbeat:Wait()
-			if not st.alive or game.PlaceId ~= MAIN_PLACE or not hum.Parent or hum.Health <= 0 or not root.Parent then break end
-			dt = math.clamp(dt, 0.001, 0.1)
+			local dt = math.clamp(RunService.Heartbeat:Wait(), 0.001, 0.1)
 			pos = pos + unitAB * (speed * dt)
-			traveled = traveled + speed * dt
 			if bv and bv.Parent then bv.Velocity = unitAB * speed end
 			root.CFrame = CFrame.new(pos) * rotAB
-			local now = os.clock()
-			if (now - lastHud) >= 0.5 then
-				lastHud = now
-				setStatus("PORTAL_AB_STRAIGHT", string.format("Di thang vector AB (%.0f studs)...", traveled))
-			end
-			if CFG.PORTAL_AB_MAX_TIME > 0 and (now - t0) >= CFG.PORTAL_AB_MAX_TIME then break end
+			if CFG.PORTAL_AB_MAX_TIME > 0 and (os.clock() - t0) >= CFG.PORTAL_AB_MAX_TIME then break end
 		end
 	end
-	cleanupPortalMotion()
+	cleanupMotion()
 	st.tTp = os.clock()
 	return true
 end
-local function tickMain()
-	if st.role == "HOLDER" then
-		if (os.clock() - st.tTp) >= 12 then
-			enterHubViaPortal()
-		else
-			setStatus("HOLDER_PORTAL_WAIT", "Cho vao Trade Hub qua cong A->B...")
-		end
-		return 2
+
+if game.PlaceId == HUB_PLACE then
+	local rInf = Adapter.ev("TradeInformOfRequest")
+	if rInf and rInf:IsA("RemoteEvent") then
+		table.insert(st.conns, rInf.OnClientEvent:Connect(function(sender, sid)
+			st.pending = { sender = sender, sid = sid, at = os.clock(), lastTry = 0 }
+		end))
 	end
-	local stats = readStats(false); if not stats then setStatus("WAIT_STATS", "Cho RetrievePlayerStats..."); return 2 end
-	if CFG.REQUIRE_TRADE_UNLOCKED then
-		local ok, why = isTradeUnlocked(stats); if not ok then setStatus("WAIT_UNLOCK", why); return 3 end
+	local rUpd = Adapter.ev("TradeUpdateInfo")
+	if rUpd and rUpd:IsA("RemoteEvent") then
+		table.insert(st.conns, rUpd.OnClientEvent:Connect(function(info)
+			if type(info) == "table" then st.sess = info end
+		end))
 	end
-	local snap = readStickerSnapshot(false)
-	local book, inbox = filterCompleted(snap.book), filterCompleted(snap.inbox)
-	if (#book + #inbox) == 0 then setStatus("NO_TARGETS", "Khong co sticker >= " .. CFG.MIN_VALUE); return 4 end
-	if #CFG.HOLDER_JOB_ID > 0 and not st.tpBlocked and (os.clock() - st.tTp) >= 16 then
-		st.tTp = os.clock(); setStatus("ALT_TP_HUB", "Dang hop sang JobId Holder...")
-		pcall(function() TeleportService:TeleportToPlaceInstance(HUB_PLACE, CFG.HOLDER_JOB_ID, P) end)
-	elseif #CFG.HOLDER_JOB_ID == 0 or st.tpBlocked then
-		if (os.clock() - st.tTp) >= 12 then
-			enterHubViaPortal()
-		else
-			setStatus("ALT_PORTAL_WAIT", "Co " .. (#book + #inbox) .. " mon -> Cho qua cong A->B vao Hub...")
-		end
-	else
-		setStatus("WAIT_JOIN_HUB", "Co " .. (#book + #inbox) .. " mon -> Cho vao Trade Hub...")
+	local rRes = Adapter.ev("TradeRequestRescinded")
+	if rRes and rRes:IsA("RemoteEvent") then
+		table.insert(st.conns, rRes.OnClientEvent:Connect(function() st.pending = nil end))
 	end
-	return 2
 end
 
-local function sendAddItem(m, sid, item, slot)
-	if m == 1 then return fireRem("TradePlayerAddItem", { Category = "Sticker", File = item.file })
-	elseif m == 2 then return fireRem("TradePlayerAddItem", "Sticker", item.file)
-	elseif m == 3 then return fireRem("TradePlayerAddItem", sid, { Category = "Sticker", File = item.file })
-	elseif m == 4 then return fireRem("TradePlayerAddItem", sid, "Sticker", item.file)
-	elseif m == 5 then return fireRem("TradePlayerAddItem", "Sticker", item.key)
-	elseif m == 6 then return fireRem("TradePlayerAddItem", sid, "Sticker", item.key)
-	elseif m == 7 then return fireRem("TradePlayerAddItem", { Category = "Sticker", Index = item.key })
-	elseif m == 8 then return fireRem("TradePlayerAddItem", "Sticker", item.file, slot)
-	elseif m == 9 then return fireRem("TradePlayerAddItem", sid, "Sticker", item.file, slot)
-	elseif m == 10 then return fireRem("TradePlayerAddItem", item.file)
-	else return fireRem("TradePlayerAddItem", sid, item.file) end
-end
-local function findAcceptRemote()
-	if ev("TradePlayerAccept") then return "TradePlayerAccept" end
-	for _, ch in ipairs(eventsFolder:GetChildren()) do
-		if ch:IsA("RemoteEvent") or ch:IsA("RemoteFunction") then
-			local nl = ch.Name:lower()
-			if nl:find("trade", 1, true) and nl:find("accept", 1, true) and not nl:find("unaccept", 1, true) then return ch.Name end
-		end
-	end
-	return "TradePlayerAccept"
-end
 local function sendAccept(sessionId, s, pUid, pUidNum)
-	if st.accUiTried == 0 then
-		st.accUiTried = 1
-		st.lastAccInfo = "AcceptUI"
-		clickAcceptUI()
-		return
-	end
-	st.accUiTried = st.accUiTried + 1
-	local remName = findAcceptRemote()
 	local m = st.confirmedAccMode or st.accMode
 	st.lastAccMode = m
 	local myOffers = getByUid(s and s.Offers, myUid, P.UserId)
 	local pOffers = getByUid(s and s.Offers, pUid, pUidNum)
-	local ok, ret
-	if m == 1 then ok, ret = fireRem(remName, sessionId, s and s.Offers)
-	elseif m == 2 then ok, ret = fireRem(remName, sessionId, true, s and s.Offers)
-	elseif m == 3 then ok, ret = fireRem(remName, sessionId, s and s.Offers, true)
-	elseif m == 4 then ok, ret = fireRem(remName, sessionId, s)
-	elseif m == 5 then ok, ret = fireRem(remName, sessionId, pOffers)
-	else ok, ret = fireRem(remName, sessionId, myOffers, pOffers) end
-	st.lastAccInfo = remName .. ":m" .. tostring(m) .. (ok and "" or (" ERR:" .. tostring(ret)))
-	if not ok then st.err = tostring(ret) end
-	print(string.format("[BSS_AutoTrade_RAW] OUT %s mode=%d sid=%s ok=%s ret=%s", remName, m, tostring(sessionId), tostring(ok), tostring(ret)))
+	if m == 1 then Adapter.fire("TradePlayerAccept", sessionId, s and s.Offers)
+	elseif m == 2 then Adapter.fire("TradePlayerAccept", sessionId, true, s and s.Offers)
+	elseif m == 3 then Adapter.fire("TradePlayerAccept", sessionId, s and s.Offers, true)
+	elseif m == 4 then Adapter.fire("TradePlayerAccept", sessionId, s)
+	elseif m == 5 then Adapter.fire("TradePlayerAccept", sessionId, pOffers)
+	else Adapter.fire("TradePlayerAccept", sessionId, myOffers, pOffers) end
 	if not st.confirmedAccMode then st.accMode = (st.accMode % 6) + 1 end
-	if st.accUiTried % 2 == 0 then
-		task.delay(0.5, function()
-			if st.sess and st.sess.State == "Ongoing" and getByUid(st.sess.Accepts, myUid, P.UserId) ~= true then clickAcceptUI() end
-		end)
-	end
 end
+
 local function tickHolder()
+	if game.PlaceId == MAIN_PLACE then
+		if (os.clock() - st.tTp) >= 12 then enterHubViaPortal() else Adapter.telemetry("WAIT_PORTAL", "Cho thu lai cong Trade Hub...") end
+		return 2
+	end
 	local s = st.sess
 	if s and s.State == "Ongoing" then
 		if st.pending and not st.confirmedConfirmMode then st.confirmedConfirmMode = st.lastConfirmMode end
@@ -865,148 +202,51 @@ local function tickHolder()
 		local pUid = tostring(pUidNum)
 		local pOffers, pAcc, myAcc = getByUid(s.Offers, pUid, pUidNum), getByUid(s.Accepts, pUid, pUidNum) == true, getByUid(s.Accepts, myUid, P.UserId) == true
 		if myAcc and not st.confirmedAccMode then st.confirmedAccMode = st.lastAccMode end
-		if tblCount(pOffers) > 0 and pAcc and not myAcc then
-			if (os.clock() - st.tAcc) >= 1.8 then st.tAcc = os.clock(); sendAccept(s.SessionID, s, pUid, pUidNum) end
-			setStatus("HOLDER_ACCEPT", "Dang Accept (" .. (st.lastAccInfo ~= "" and st.lastAccInfo or ("m" .. st.accMode)) .. ")")
+		local offerCount = tblCount(pOffers)
+		if offerCount > 0 and pAcc and not myAcc then
+			if (os.clock() - st.tAcc) >= 1.6 then st.tAcc = os.clock(); st.lastOfferCount = offerCount; sendAccept(s.SessionID, s, pUid, pUidNum) end
+			Adapter.telemetry("ACCEPTING", "Accept " .. offerCount .. " mon tu Alt", { TradesDone = st.tradesDone, ItemsRecv = st.itemsReceived })
 		elseif myAcc then
-			setStatus("HOLDER_ACCEPTED", "Da Accept, cho hoan tat...")
+			Adapter.telemetry("ACCEPTED", "Da Accept, cho hoan tat...", { TradesDone = st.tradesDone, ItemsRecv = st.itemsReceived })
 		else
-			setStatus("HOLDER_TRADE", string.format("Session #%s | Offers:%d | AltAcc:%s", tostring(s.SessionID), tblCount(pOffers), tostring(pAcc)))
+			Adapter.telemetry("IN_TRADE", "Session #" .. tostring(s.SessionID) .. " | Offers=" .. offerCount, { TradesDone = st.tradesDone, ItemsRecv = st.itemsReceived })
 		end
 		return 0.35
 	elseif s and (s.State == "Completed" or s.State == "Cancelled") then
-		st.sess = nil; st.offered = {}; st.pending = nil; st.loggedAcceptUI = false; st.accUiTried = 0; setStatus("HOLDER_IDLE", "Xong 1 luot (" .. tostring(s.State) .. "), cho luot sau"); return 0.5
+		if s.State == "Completed" then
+			st.tradesDone = st.tradesDone + 1
+			st.itemsReceived = st.itemsReceived + (st.lastOfferCount or 0)
+			if CFG.MAX_TRADES_BEFORE_DONE > 0 and st.tradesDone >= CFG.MAX_TRADES_BEFORE_DONE then
+				Adapter.done("Holder xong " .. st.tradesDone .. " luot")
+			end
+		end
+		st.lastOfferCount = 0; st.sess = nil; st.pending = nil
+		Adapter.telemetry("IDLE", "Xong 1 luot (" .. tostring(s.State) .. ")", { TradesDone = st.tradesDone, ItemsRecv = st.itemsReceived })
+		return 0.5
 	elseif st.pending and st.pending.sender then
 		local pend = st.pending; local snd, sid = pend.sender, pend.sid
-		if not senderAllowed(snd) then st.pending = nil; print("[BSS_AutoTrade_RAW] OUT TradePlayerDenyRequest stranger=" .. tostring(snd)); fireRem("TradePlayerDenyRequest", snd, sid); return 0.4 end
+		if not senderAllowed(snd) then st.pending = nil; Adapter.fire("TradePlayerDenyRequest", snd, sid); return 0.4 end
 		if (os.clock() - pend.at) > 15 then st.pending = nil; return 0.4 end
-		if (os.clock() - pend.lastTry) >= 1.6 then
-			pend.lastTry = os.clock(); pend.tries = pend.tries + 1
-			local cm = st.confirmedConfirmMode or st.confirmMode
-			st.lastConfirmMode = cm
-			setStatus("HOLDER_CONFIRM", string.format("Confirm %s (m%d)", snd.Name, cm))
-			print(string.format("[BSS_AutoTrade_RAW] OUT TradePlayerConfirmStart mode=%d sender=%s sid=%s", cm, snd.Name, tostring(sid)))
-			if cm == 1 then fireRem("TradePlayerConfirmStart", snd, sid) elseif cm == 2 then fireRem("TradePlayerConfirmStart", sid) else fireRem("TradePlayerConfirmStart", snd) end
+		if (os.clock() - pend.lastTry) >= 1.5 then
+			pend.lastTry = os.clock()
+			local cm = st.confirmedConfirmMode or st.confirmMode; st.lastConfirmMode = cm
+			Adapter.telemetry("CONFIRMING", "Nhan trade tu " .. snd.Name, { TradesDone = st.tradesDone, ItemsRecv = st.itemsReceived })
+			if cm == 1 then Adapter.fire("TradePlayerConfirmStart", snd, sid)
+			elseif cm == 2 then Adapter.fire("TradePlayerConfirmStart", sid)
+			else Adapter.fire("TradePlayerConfirmStart", snd) end
 			if not st.confirmedConfirmMode then st.confirmMode = (st.confirmMode % 3) + 1 end
-			task.delay(0.4, function() if st.pending == pend and (not st.sess or st.sess.State ~= "Ongoing") then clickTradePromptUI() end end)
 		end
 		return 0.35
 	end
-	setStatus("HOLDER_WAIT", "Holder " .. P.Name .. " dang cho Alt trong Hub"); return 0.6
-end
-local function finishDone()
-	st.done = true
-	setStatus("DONE", string.format("Da trade het %d mon >= %s -> Ngung gui trade", st.transferred, tostring(CFG.MIN_VALUE)))
-	print("[BSS_AutoTrade_RAW] " .. st.msg)
-	pcall(function() StarterGui:SetCore("SendNotification", { Title = "BSS AutoTrade DONE", Text = st.msg, Duration = 10 }) end)
-	if CFG.AUTO_RETURN_MAIN then
-		pcall(function() TeleportService:Teleport(MAIN_PLACE, P) end)
-	else
-		local zpTbl = rawget(_G, "zp") or rawget(env, "zp")
-		if type(zpTbl) == "table" and type(zpTbl.done) == "function" then pcall(zpTbl.done, nil, st.msg) end
-	end
-	return 2
-end
-local function tickAlt()
-	if st.done then return 2 end
-	local holder = nil
-	for _, pl in ipairs(Players:GetPlayers()) do if pl ~= P and pl.Name:lower() == CFG.HOLDER_USERNAME:lower() then holder = pl; break end end
-	if not holder then
-		if st.sess and st.sess.State == "Ongoing" then fireRem("TradePlayerCancel"); st.sess = nil; st.offered = {}; st.sessionOffered = 0 end
-		setStatus("WAIT_HOLDER", "Chua thay " .. CFG.HOLDER_USERNAME .. " trong phong nay"); return 1.5
-	end
-	local hUid, s = tostring(holder.UserId), st.sess
-	if s and s.State == "Completed" then
-		local pUid = (tostring(s.Host) == myUid) and tostring(s.Player2) or tostring(s.Host)
-		if pUid ~= hUid then st.sess = nil; st.offered = {}; st.sessionOffered = 0; return 0.5 end
-		for uid, flag in pairs(st.offered) do if flag then st.completedUids[uid] = true end end
-		st.transferred = st.transferred + st.sessionOffered; st.sessionOffered = 0
-		st.sess = nil; st.offered = {}; st.loggedAcceptUI = false; st.accUiTried = 0
-		setStatus("VERIFY", "Kiem tra lai tui do sau giao dich..."); refreshNativeCache(); task.wait(2.2)
-		local snap2 = readStickerSnapshot(true)
-		local remB, remI = filterCompleted(snap2.book), filterCompleted(snap2.inbox)
-		if (#remB + #remI) == 0 or (CFG.MAX_ITEMS > 0 and st.transferred >= CFG.MAX_ITEMS) then return finishDone() end
-		return 0.8
-	elseif s and s.State == "Cancelled" then st.sess = nil; st.offered = {}; st.sessionOffered = 0; st.loggedAcceptUI = false; st.accUiTried = 0 end
-	local snap = readStickerSnapshot(false); local book, inbox = filterCompleted(snap.book), filterCompleted(snap.inbox)
-	if snap.stats ~= nil and st.initialCount == nil then st.initialCount = #book + #inbox end
-	if #inbox > 0 and (not s or s.State ~= "Ongoing") and (os.clock() - st.tClaim) >= 4 then
-		st.tClaim = os.clock(); setStatus("CLAIM_INBOX", "Nhan " .. inbox[1].name .. " tu Inbox")
-		if not fireRem("StickerClaimFromInbox", inbox[1].file) then fireRem("StickerClaimFromInbox", inbox[1].key) end
-		task.wait(0.8); readStickerSnapshot(true); return 0.4
-	end
-	if s and (s.State == "Ongoing" or s.State == "Resolving") then
-		if not st.confirmedReqMode then st.confirmedReqMode = st.reqMode end
-		local pUid = (tostring(s.Host) == myUid) and tostring(s.Player2) or tostring(s.Host)
-		if pUid ~= hUid then st.err = "WRONG_PARTNER"; fireRem("TradePlayerCancel"); st.sess = nil; st.offered = {}; st.sessionOffered = 0; return 1.5 end
-		if s.State == "Resolving" then setStatus("RESOLVING", "Dang hoan tat trade..."); return 0.4 end
-		local myOffers, myAcc = getByUid(s.Offers, myUid, P.UserId), getByUid(s.Accepts, myUid, P.UserId) == true
-		local myCount, nextItem = tblCount(myOffers), nil
-		if myAcc and not st.confirmedAccMode then st.confirmedAccMode = st.lastAccMode end
-		if myCount < 16 and (CFG.MAX_ITEMS == 0 or (st.transferred + myCount) < CFG.MAX_ITEMS) then
-			for _, it in ipairs(book) do if not st.offered[it.uid] then nextItem = it; break end end
-		end
-		if nextItem and not myAcc then
-			if (os.clock() - st.tAdd) >= 1.0 then
-				st.tAdd = os.clock(); local m = st.confirmedMode or st.addMode; local prev = myCount
-				setStatus("ADD_ITEM", string.format("Bo %s (mode %d)", nextItem.name, m))
-				local okAdd, addRet = sendAddItem(m, s.SessionID, nextItem, prev + 1)
-				print(string.format("[BSS_AutoTrade_RAW] OUT TradePlayerAddItem mode=%d name=%s native=%s%s", m, nextItem.name, tostring(nextItem.native), addRet ~= nil and (" ret=" .. tostring(addRet)) or ""))
-				local confirmed = false
-				if okAdd then
-					local dl = os.clock() + 1.5
-					while os.clock() < dl and st.alive do
-						task.wait(0.2); local lo = st.sess and getByUid(st.sess.Offers, myUid, P.UserId)
-						if tblCount(lo) > prev then confirmed = true; break end; if st.tDeny >= st.tAdd then break end
-					end
-				end
-				if confirmed then
-					st.offered[nextItem.uid] = true; st.sessionOffered = st.sessionOffered + 1
-					if not st.confirmedMode then st.confirmedMode = m; print("[BSS_AutoTrade_RAW] CONFIRMED AddItem mode=" .. m) end
-				else
-					if not st.loggedFileSample then
-						st.loggedFileSample = true
-						print("[BSS_AutoTrade_RAW] FileSample key=" .. tostring(nextItem.key) .. " fields={" .. describeSample(nextItem.file) .. "}")
-					end
-					if not st.confirmedMode then st.addMode = (st.addMode % 11) + 1 end
-				end
-			end
-		elseif myCount > 0 and not myAcc then
-			if (os.clock() - st.tAcc) >= 1.8 then st.tAcc = os.clock(); sendAccept(s.SessionID, s, hUid, holder.UserId) end
-			setStatus("ACCEPT", string.format("Dang Accept (%s)", st.lastAccInfo ~= "" and st.lastAccInfo or ("m" .. st.accMode)))
-		elseif myAcc then setStatus("WAIT_ACCEPT", "Da Accept -> Cho " .. holder.Name .. " Accept...")
-		else setStatus("WAIT_OFFER", "Cho cap nhat o Offer...") end
-		return 0.35
-	end
-	if #book == 0 and #inbox == 0 then
-		if st.transferred > 0 then return finishDone() end
-		if (snap.rawBook + snap.rawInbox) > 0 and snap.resolved == 0 then
-			local info = string.format("src=%s rawB=%d res=0 | %s", tostring(snap.source), snap.rawBook, tostring(snap.sampleDiag or "no sample"))
-			setStatus("SCAN_UNRESOLVED", info); if (os.clock() - st.tDiag) >= 10 then st.tDiag = os.clock(); print("[BSS_AutoTrade_RAW] DIAG " .. info) end
-		else setStatus("NO_ITEMS", string.format("Khong co sticker >= %s (doc %d/%d)", tostring(CFG.MIN_VALUE), snap.resolved, snap.rawBook + snap.rawInbox)) end
-		return 2.5
-	end
-	if (os.clock() - st.tDeny) < 4 then setStatus("DENIED_WAIT", st.err or "Cooldown"); return 1 end
-	if st.tReq > 0 and not st.confirmedReqMode and (os.clock() - st.tReq) >= 4.5 and st.tHeard < st.tReq then st.reqMode = (st.reqMode % 3) + 1; st.tReq = 0 end
-	if (os.clock() - st.tReq) >= 8 then
-		st.tReq = os.clock(); st.offered = {}; st.sessionOffered = 0; local rm = st.confirmedReqMode or st.reqMode
-		setStatus("REQUEST", string.format("Gui trade (m%d) -> %s (%d mon)", rm, holder.Name, #book))
-		print(string.format("[BSS_AutoTrade_RAW] OUT TradePlayerRequestStart mode=%d target=%s items=%d", rm, holder.Name, #book))
-		if rm == 1 then fireRem("TradePlayerRequestStart", holder) elseif rm == 2 then fireRem("TradePlayerRequestStart", holder.UserId) else fireRem("TradePlayerRequestStart", holder.Name) end
-	end
-	return 0.5
+	Adapter.telemetry("READY_HUB", "Holder " .. P.Name .. " san sang trong Trade Hub", { TradesDone = st.tradesDone, ItemsRecv = st.itemsReceived })
+	return 0.8
 end
 
-env.BSS_RAW_TRADE = { cfg = CFG, state = st, stop = stopAll }
+env.BSS_HOLDER_RAW = { cfg = CFG, state = st, stop = stopAll }
 task.spawn(function()
 	task.wait(0.5)
 	while st.alive do
-		local w = 1
-		local ok, res = pcall(function()
-			if game.PlaceId == MAIN_PLACE then return tickMain() end
-			return (st.role == "HOLDER") and tickHolder() or tickAlt()
-		end)
-		if ok and type(res) == "number" then w = res elseif not ok then st.err = tostring(res); updateHud(); w = 2 end
-		task.wait(w)
+		local ok, w = pcall(tickHolder)
+		task.wait((ok and type(w) == "number") and w or 1.5)
 	end
 end)
